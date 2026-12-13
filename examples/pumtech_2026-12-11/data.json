@@ -1,0 +1,175 @@
+{
+ "title": "펌텍코리아 (251970) · CANSLIM 판정",
+ "subtitle": "화장품 용기(펌프·튜브) · 코스닥 · 종가 78,700원(12/11), 시총 9,758억원",
+ "unit": "억원. 1Q22~3Q26 연결, 순이익=지배주주(stockanalysis 11/16 갱신). 3Q26 매출·영업익 etfshopping(잠정공시) 일치",
+ "conclusion": "관심(조건부). 3Q EPS +63%·매출 +27%로 C 충족, A는 2025년 순이익 +5%로 부분. 피벗 81,400원 미돌파(베이스 4주, 형성 초기), 코스닥 50일선 아래 '상승 압력'.",
+ "ticker": "251970",
+ "asof": "2026-12-11",
+ "kr_flow_file": "kr_flow.txt",
+ "rs_universe_csv": "rs_universe_kr.csv",
+ "index_weekly_csv": "kq11_weekly.csv",
+ "index_weekly_name": "코스닥",
+ "drivers": [
+  "11/9 3Q 매출 1,238억(+27%)·영업익 251억(+64%), 유안타 추정(231억) 상회",
+  "11/23 흥국증권 목표가 10만원·매수, 증설·K뷰티 용기 수요",
+  "코스닥 4월 고점 -42% 하락장 속 7월 저점 31,400→84,400(+169%)"
+ ],
+ "weekly_csv": "pumtech_weekly.csv",
+ "quarters": [
+  {
+   "q": "1Q22",
+   "revenue": 583.1,
+   "net_income": 50.3
+  },
+  {
+   "q": "2Q22",
+   "revenue": 619.1,
+   "net_income": 61.4
+  },
+  {
+   "q": "3Q22",
+   "revenue": 597.9,
+   "net_income": 65.4
+  },
+  {
+   "q": "4Q22",
+   "revenue": 566.3,
+   "net_income": 14.3
+  },
+  {
+   "q": "1Q23",
+   "revenue": 648.1,
+   "net_income": 65.3
+  },
+  {
+   "q": "2Q23",
+   "revenue": 758.5,
+   "net_income": 75.5
+  },
+  {
+   "q": "3Q23",
+   "revenue": 711.0,
+   "net_income": 74.8
+  },
+  {
+   "q": "4Q23",
+   "revenue": 727.2,
+   "net_income": 54.4
+  },
+  {
+   "q": "1Q24",
+   "revenue": 768.9,
+   "net_income": 75.3
+  },
+  {
+   "q": "2Q24",
+   "revenue": 855.1,
+   "net_income": 58.4
+  },
+  {
+   "q": "3Q24",
+   "revenue": 852.2,
+   "net_income": 85.6
+  },
+  {
+   "q": "4Q24",
+   "revenue": 898.7,
+   "net_income": 107.7
+  },
+  {
+   "q": "1Q25",
+   "revenue": 917.4,
+   "net_income": 104.5
+  },
+  {
+   "q": "2Q25",
+   "revenue": 1054.2,
+   "net_income": 113.9
+  },
+  {
+   "q": "3Q25",
+   "revenue": 976.7,
+   "net_income": 112.4
+  },
+  {
+   "q": "4Q25",
+   "revenue": 771.3,
+   "net_income": 13.6
+  },
+  {
+   "q": "1Q26",
+   "revenue": 917.5,
+   "net_income": 126.6
+  },
+  {
+   "q": "2Q26",
+   "revenue": 1168.4,
+   "net_income": 181.8
+  },
+  {
+   "q": "3Q26",
+   "revenue": 1238.0,
+   "net_income": 183.0
+  }
+ ],
+ "watch_box": {
+  "title": "다음 확인 (4Q26 실적, 2027년 2월 중순 예상·날짜 확인 불가)",
+  "items": [
+   "베이스 5주↑ 완성 후 피벗 81,400원 종가 돌파 + 주간 거래량 1.4배",
+   "코스닥 50일선(739) 회복·분산일 4회 이하 유지",
+   "4Q26 EPS +25%↑(4Q25 기저 109원 낮음)"
+  ]
+ },
+ "risk_box": {
+  "title": "리스크",
+  "items": [
+   "FCF(TTM) -116억 vs 순이익 505억(A4 ✕). 원인 미확인(증권사 '증설' 언급)",
+   "12/11 코스피 -5.4%·코스닥 -3.5%(외국인·기관 동반 매도), 20일 연기금 -2.8만주"
+  ]
+ },
+ "sources": "분기: stockanalysis(연결, 11/16 갱신), etfshopping(12/7, 잠정공시). 통계: stockanalysis statistics(12/11 종가). 주가: Yahoo 주봉·일봉(12/11 종가, 일봉 합산과 67주 일치). 지수: Yahoo ^KQ11. 수급: 신한 1206.jsp(10/13~12/11). 업종순위: alphasquare(12/11).",
+ "note_extra": "52주 고가 84,400(Yahoo 12/1) vs 84,800(alphasquare, 출처 차이). 컨센서스는 유안타 1곳 추정치. 연간 증가율은 지배순이익 기준(주식수 변화 -0.04%). 시총 달러 환산 0.67B는 1,450원/$ 가정(어느 환율에서도 $2B 미만).",
+ "metrics": {
+  "currency": "원",
+  "eps_now": 1476.66,
+  "eps_prev": 906.0,
+  "one_off_pct": 0,
+  "eps_note": "순이익 183억<영업익 251억, 영업외 일회성 이익 없음",
+  "surprise": {
+   "eps_actual": 251,
+   "eps_est": 231,
+   "rev_actual": 1238,
+   "rev_est": 1230,
+   "label": "영업이익(억, 유안타 11/2 추정)"
+  },
+  "roe": 17.52,
+  "fcf_ttm": -116.0,
+  "ni_ttm": 505.0,
+  "cash_unit": "억원(TTM, stockanalysis 12/12)",
+  "price": 78700,
+  "high_52w": 84400,
+  "ma200": 52623,
+  "breakout": null,
+  "shares_change_yoy": -0.04,
+  "dilution_pct": 0,
+  "dilution_note": "최근 1년 유상증자·CB 보도·검색 결과 없음",
+  "market_cap_usd_b": 0.67,
+  "inst": {
+   "ownership": 19.57
+  },
+  "industry_rank": {
+   "rank": 1,
+   "of": 25,
+   "basis": "포장재 업종 시가총액 1위(alphasquare 12/11)"
+  }
+ },
+ "manual": {
+  "N1": {
+   "verdict": "na",
+   "status": "신사업·증설 매출 수치 없음(유안타 11/2 '펌프 사업 성장', 흥국 11/23 '증설' 정성 언급만). mydailybyte·alphasquare 확인"
+  }
+ },
+ "market_csv": {
+  "코스닥": "kq11_daily.csv"
+ }
+}

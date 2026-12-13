@@ -1,0 +1,189 @@
+{
+ "title": "Microsoft (MSFT) · CANSLIM 판정",
+ "subtitle": "클라우드·AI 플랫폼 · NASDAQ · 주가 $450.00, 시총 $3.34T (2026-12-04 종가)",
+ "unit": "백만 달러 (GAAP). 분기·연간은 달력 기준(3Q26 = 회계 FY27 1분기)",
+ "conclusion": "세부 25개 체크 결과 충족 0·부분 4·미충족 3. 조정 EPS +18%·매출 +19%로 고성장 기준 미달, 주가는 고점 -19.5%·200일선 아래·지수 대비 부진. 시장은 분산일 6~8회에 상승 확인일도 없어 신규 진입 보류. CANSLIM 매수 대상 아님(관찰).",
+ "quarters": [
+  {
+   "q": "4Q21",
+   "revenue": 51728,
+   "net_income": 18765
+  },
+  {
+   "q": "1Q22",
+   "revenue": 49360,
+   "net_income": 16728
+  },
+  {
+   "q": "2Q22",
+   "revenue": 51865,
+   "net_income": 16740
+  },
+  {
+   "q": "3Q22",
+   "revenue": 50122,
+   "net_income": 17556
+  },
+  {
+   "q": "4Q22",
+   "revenue": 52747,
+   "net_income": 16425
+  },
+  {
+   "q": "1Q23",
+   "revenue": 52857,
+   "net_income": 18299
+  },
+  {
+   "q": "2Q23",
+   "revenue": 56189,
+   "net_income": 20081
+  },
+  {
+   "q": "3Q23",
+   "revenue": 56517,
+   "net_income": 22291
+  },
+  {
+   "q": "4Q23",
+   "revenue": 62020,
+   "net_income": 21870
+  },
+  {
+   "q": "1Q24",
+   "revenue": 61858,
+   "net_income": 21939
+  },
+  {
+   "q": "2Q24",
+   "revenue": 64727,
+   "net_income": 22036
+  },
+  {
+   "q": "3Q24",
+   "revenue": 65585,
+   "net_income": 24667
+  },
+  {
+   "q": "4Q24",
+   "revenue": 69632,
+   "net_income": 24108
+  },
+  {
+   "q": "1Q25",
+   "revenue": 70066,
+   "net_income": 25824
+  },
+  {
+   "q": "2Q25",
+   "revenue": 76441,
+   "net_income": 27233
+  },
+  {
+   "q": "3Q25",
+   "revenue": 77673,
+   "net_income": 27747
+  },
+  {
+   "q": "4Q25",
+   "revenue": 81273,
+   "net_income": 38458
+  },
+  {
+   "q": "1Q26",
+   "revenue": 82886,
+   "net_income": 31778
+  },
+  {
+   "q": "2Q26",
+   "revenue": 90007,
+   "net_income": 35766
+  },
+  {
+   "q": "3Q26",
+   "revenue": 92279,
+   "net_income": 36629
+  }
+ ],
+ "watch_box": {
+  "title": "다음 확인 (FY27 2분기, 2027년 1월 말)",
+  "items": [
+   "매출 가이던스 $96.0~97.1B(+18~19%) 상회 여부",
+   "조정 EPS +25% 이상으로 가속, 주가 200일선 회복"
+  ]
+ },
+ "risk_box": {
+  "title": "리스크",
+  "items": [
+   "분기 설비투자 $39.4B, AI 투자 회수 불확실",
+   "GAAP 이익이 OpenAI 지분 평가에 좌우됨"
+  ]
+ },
+ "sources": "stockanalysis.com 분기 재무·SPY/QQQ 일별 시세, Microsoft 실적 발표(FY26 4Q·FY27 1Q)·연차보고서, Yahoo Finance, holdingsintel(13F), TIKR.",
+ "note_extra": "검증: 회계 FY26 4개 분기 합 331,839 = 회사 발표 $331.8B. M항목은 SPY·QQQ 일별 시세로 계산(ETF 거래량을 지수 거래량 대용).",
+ "metrics": {
+  "eps_growth_adj": 18,
+  "eps_note": "GAAP +32%는 OpenAI 효과",
+  "eps_growth_hist": [
+   23,
+   18
+  ],
+  "surprise": {
+   "eps_actual": 4.89,
+   "eps_est": 4.72,
+   "rev_actual": 92.3,
+   "rev_est": 90.7
+  },
+  "annual_eps_growth": [
+   22,
+   15,
+   32
+  ],
+  "annual_eps_labels": [
+   "FY24",
+   "FY25",
+   "FY26"
+  ],
+  "roe": 34.2,
+  "fcf_ttm": 59.96,
+  "ni_ttm": 142.63,
+  "cash_unit": " $B",
+  "price": 450.0,
+  "high_52w": 559.15,
+  "ma200": 465.08,
+  "breakout": null,
+  "shares_change_yoy": -0.21,
+  "return_1y": 5.5,
+  "index_return_1y": 7.4,
+  "index_name": "S&P500(11/24)",
+  "inst": {
+   "period": "3Q26",
+   "buyers": 159,
+   "sellers": 161,
+   "ownership": 75.1
+  },
+  "new_driver": {
+   "desc": "Azure 매출 증가율",
+   "value": 48
+  },
+  "pivot": 559.15,
+  "dilution_pct": 0.0,
+  "dilution_note": "주식 수 -0.2%, 증자 없음",
+  "market_cap_usd_b": 3340,
+  "industry_rank": {
+   "rank": 2,
+   "of": 3,
+   "basis": "글로벌 클라우드 인프라 점유율(Azure)"
+  },
+  "quality_inst": {
+   "desc": "대형 펀드 460곳 중 3Q26",
+   "buyers": 48,
+   "sellers": 29
+  }
+ },
+ "manual": {},
+ "market_csv": {
+  "S&P500": "spy.csv",
+  "나스닥100": "qqq.csv"
+ }
+}

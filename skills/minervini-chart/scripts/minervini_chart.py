@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""미너비니 차트: 일봉 CSV → 트렌드 템플릿·단계·VCP 체크리스트 + 수축(T)·피벗·매매 타점 PNG.
+
+사용: python3 minervini_chart.py daily.csv --name "종목명" --ticker T --cur '$' --out T_Minervini_YYYY-MM-DD.png
+       [--index index_daily.csv] [--universe rs_universe.csv] [--show 250] [--weekly]
+판정 규칙은 minervini_engine.py의 CFG(기준값)와 SKILL.md 표에 있다. 이 파일은 그리기만 한다.
+"""
+import argparse, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import minervini_engine as me
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import font_manager as fm
+
+UP, DN = "#d62728", "#1f5fbf"
+MA_C = {0: "#1f9d55", 1: "#8e44ad", 2: "#7f4f24"}
+SYM = {"ok": "○", "mid": "△", "ng": "×", "na": "–"}  # ✕는 나눔고딕에 없어 ×를 쓴다
+SYM_C = {"ok": "#1a7f37", "mid": "#b7791f", "ng": "#c62828", "na": "#777"}
+
+
+def setup_font():
+    for f in fm.findSystemFonts():
+        if "NotoSansCJK" in f or "NotoSansKR" in f or "Nanum" in f:
+            fm.fontManager.addfont(f)
+    for name in ("Noto Sans CJK KR", "NanumGothic", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo"):
+        if any(name == x.name for x in fm.fontManager.ttflist):
+            plt.rcParams["font.family"] = name; break
+    plt.rcParams["axes.unicode_minus"] = False
+    if "text.parse_math" in plt.rcParams: plt.rcParams["text.parse_math"] = False
+
+
+def fmt(v, cur):
+    return f"${v:,.2f}" if cur == "$" else f"{v:,.0f}{cur}"
+
+
+def draw(R, res, name, ticker, cur, out, show=250, I=None):
+    n0 = max(0, len(R) - show)
+    for cy in res.get("cycles", []):  # 표시 구간에 끝나는 사이클은 베이스 시작부터 보이게
+        e = max(cy.get(k, 0) for k in ("stop", "sc", "s2", "b")) if not cy["active"] else len(R) - 1
+        if e >= n0 and cy["left_i"] < n0: n0 = max(0, cy["left_i"] - 5)
+    V = R[n0:]; n = len(V); X = lambda i: i - n0
+    RP = 28  # 오른쪽 계획선 여백(일)
+    fig = plt.figure(figsize=(17, 9.6))
+    hr = [4, 0.8, 1.1] if I else [4, 1.1]
+    gs = fig.add_gridspec(len(hr), 2, width_ratios=[2.55, 1], height_ratios=hr, hspace=0.05, wspace=0.03,
+                          left=0.045, right=0.99, top=0.9, bottom=0.05)
+    ax = fig.add_subplot(gs[0, 0]); axr = fig.add_subplot(gs[1, 0], sharex=ax) if I else None
+    av = fig.add_subplot(gs[-1, 0], sharex=ax); tx = fig.add_subplot(gs[:, 1]); tx.axis("off")
+
+    # 캔들
+    w = 0.6
+    for j, r in enumerate(V):
+        c = UP if r["close"] >= r["open"] else DN
+        ax.vlines(j, r["low"], r["high"], color=c, linewidth=0.6)
+        lo, hi = sorted((r["open"], r["close"]))
+        ax.add_patch(plt.Rectangle((j - w / 2, lo), w, max(hi - lo, (r["high"] - r["low"]) * 0.03 + 1e-9), color=c, linewidth=0))
+        av.bar(j, r["volume"], width=0.7, color=c, alpha=0.55, linewidth=0)
+    per = list(res["M"].keys())
+    for k, p in enumerate(per):
+        ys = [(j, res["M"][p][n0 + j]) for j in range(n) if res["M"][p][n0 + j] is not None]
+        if ys: ax.plot([a for a, _ in ys], [b for _, b in ys], color=MA_C[k], linewidth=1.1, label=f"{p}{'주' if res['weekly'] else '일'}선")
+    va = me.sma([r["volume"] for r in R], 10 if res["weekly"] else 50)
+    av.plot(range(n), [va[n0 + j] for j in range(n)], color="#444", linewidth=0.8)
+    av.set_ylabel("거래량", fontsize=8); av.tick_params(labelsize=7)
+    av.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v/1e6:.1f}M" if v >= 1e6 else f"{v/1e3:.0f}K"))
+
+    ymin = min(r["low"] for r in V); ymax = max(r["high"] for r in V)
+    plan = res.get("plan")
+    show_plan = bool(plan) and res["vcp"].get("status") in ("피벗 대기", "돌파(매수 범위)")  # 피벗 -5%~+5%일 때만 계획선
+    if not show_plan: plan = None
+    if plan: ymax = max(ymax, plan["t1"])
+    if plan: ymin = min(ymin, plan["stop"])
+    pad = (ymax - ymin) * 0.06
+    ax.set_ylim(ymin - pad, ymax + pad * 1.6)
+
+    def vcp_marks(C, color, alpha=1.0, tag=""):
+        for q, c in enumerate(C, 1):
+            if c["hi_i"] < n0: continue
+            a, b = X(c["hi_i"]), X(c["lo_i"])
+            ax.plot([a, b], [c["hi"], c["lo"]], color=color, linewidth=1.3, alpha=alpha)
+            ax.text((a + b) / 2, c["lo"] - pad * 0.35, f"{tag}T{q} -{c['depth']:.0f}%", fontsize=7.5, color=color, ha="center", va="top", alpha=alpha,
+                    bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="none", alpha=0.75))
+
+    # 과거 사이클
+    for cy in res.get("cycles", []):
+        if cy["b"] < n0: continue
+        vcp_marks(cy["contr"], "#888", 0.8)
+        b = X(cy["b"]); ax.annotate(f"B {fmt(cy['buy'], cur)}" + (" ※추격" if cy["chase"] else ""), (b, R[cy["b"]]["low"]),
+                                    xytext=(b, R[cy["b"]]["low"] - pad * 1.2), ha="center", fontsize=8, color="#6a1b9a", fontweight="bold",
+                                    arrowprops=dict(arrowstyle="-|>", color="#6a1b9a", lw=1))
+        e = max(cy.get(k, -1) for k in ("stop", "sc", "s2")); e = len(R) - 1 if e < 0 else e
+        ax.hlines(cy["buy"], b, X(e), color="#6a1b9a", linewidth=0.8, linestyles=":")
+        ax.hlines(cy["stop0"], b, X(e), color="#c62828", linewidth=0.7, linestyles=":")
+        for k, lab, col in (("be", "본전↑", "#555"), ("s1", "S1(3R)", "#1a7f37"), ("sc", "SC", "#e65100"), ("s2", "S2", "#c62828"), ("stop", "손절", "#c62828")):
+            if k in cy and cy[k] >= n0:
+                i = cy[k]; y = R[i]["high"] if k != "stop" else R[i]["low"]
+                dy = pad * 1.1 if k != "stop" else -pad * 1.1
+                ax.annotate(lab, (X(i), y), xytext=(X(i), y + dy), ha="center", fontsize=8, color=col, fontweight="bold",
+                            arrowprops=dict(arrowstyle="-|>", color=col, lw=0.9))
+
+    # 현재 베이스
+    v = res["vcp"]
+    if v.get("contr") and not (res.get("cycles") and res["cycles"][-1]["active"] and res["cycles"][-1]["b"] > v["left_i"]):
+        vcp_marks(v["contr"], "#ef6c00")
+        if v.get("contr"):
+            L = v["contr"][-1]
+            av.axvspan(X(L["hi_i"]) - 0.5, n - 0.5, color="#ffe0b2", alpha=0.5, zorder=0)
+    if res.get("plan") and not plan and v.get("pivot_i", -1) >= n0:  # 계획선 대신 미완성 피벗만 옅게
+        pv = res["plan"]["pivot"]
+        ax.hlines(pv, X(v["pivot_i"]), n - 1, color="#6a1b9a", linewidth=0.8, linestyles="--", alpha=0.6)
+        ax.text(n + 0.5, pv, f"피벗(미완성) {fmt(pv, cur)} · 현재 {res['plan']['dist']:+.1f}%", fontsize=7.5, color="#6a1b9a", va="center")
+    if plan:
+        x0 = X(v["pivot_i"]) if v.get("pivot_i", 0) >= n0 else 0
+        xe = n - 1 + RP
+        lines = [(plan["pivot"], f"피벗 {fmt(plan['pivot'], cur)}", "#6a1b9a", "-", 1.4),
+                 (plan["buy_top"], f"매수 상단 +5% {fmt(plan['buy_top'], cur)}", "#6a1b9a", "--", 0.9),
+                 (plan["stop"], f"손절 {fmt(plan['stop'], cur)} ({plan['stop_pct']:+.1f}%)", "#c62828", "--", 1.0),
+                 (plan["be_at"], f"본전 이동 +2R {fmt(plan['be_at'], cur)}", "#555", ":", 0.9),
+                 (plan["t1"], f"1차 익절 +3R {fmt(plan['t1'], cur)} ({plan['t1_pct']:+.0f}%)", "#1a7f37", "--", 0.9)]
+        ax.axhspan(plan["pivot"], plan["buy_top"], xmin=0, xmax=1, color="#e1bee7", alpha=0.25)
+        ax.hlines(plan["pivot"], x0, n - 1, color="#6a1b9a", linewidth=1.2)
+        ys_used = []
+        for y, lab, col, ls, lw in lines:
+            ax.hlines(y, n - 1, xe, color=col, linewidth=lw, linestyles=ls)
+            yy = y
+            for u in ys_used:
+                if abs(yy - u) < pad * 0.55: yy = u + pad * 0.6 * (1 if yy >= u else -1)
+            ys_used.append(yy)
+            ax.text(xe + 0.5, yy, lab, fontsize=7.5, color=col, va="center")
+    ax.set_xlim(-1, n - 1 + RP + max(30, n // 7))
+
+    # RS선
+    if axr is not None:
+        ic = {r["date"]: r["close"] for r in I}  # RS선 = 종목/지수
+        pts = [(j, V[j]["close"] / ic[V[j]["date"]]) for j in range(n) if V[j]["date"] in ic]
+        if pts:
+            axr.plot([a for a, _ in pts], [b for _, b in pts], color="#455a64", linewidth=1)
+            ys = [b for _, b in pts]; k = max(range(len(ys)), key=lambda z: ys[z])
+            axr.plot(pts[k][0], ys[k], "o", color="#1a7f37", ms=4)
+        axr.set_yticks([]); axr.set_ylabel("RS선", fontsize=8)
+        plt.setp(axr.get_xticklabels(), visible=False)
+
+    # x 눈금: 월 시작
+    ticks, labs, last = [], [], None
+    for j, r in enumerate(V):
+        m = r["date"][:7]
+        if m != last and (j > 0 or r["date"][8:10] <= "05"): ticks.append(j); labs.append(r["date"][2:7].replace("-", "."))
+        last = m
+    av.set_xticks(ticks[::max(1, len(ticks) // 12)]); av.set_xticklabels(labs[::max(1, len(ticks) // 12)], fontsize=7)
+    plt.setp(ax.get_xticklabels(), visible=False)
+    ax.tick_params(labelsize=7.5); ax.grid(alpha=0.15); av.grid(alpha=0.12)
+    ax.legend(loc="upper left", fontsize=7.5, frameon=False)
+    if ymax / max(ymin, 1e-9) > 3.5:
+        ax.set_yscale("log")  # 수식 해석을 꺼 두었으므로 로그축 눈금을 숫자로 직접 쓴다
+        from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
+        ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1, 2, 3, 5, 7)))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}" if v >= 100 else f"{v:,.2f}"))
+        ax.yaxis.set_minor_formatter(NullFormatter())
+
+    # 제목
+    vd = res["verdict"]
+    col = {"통과(돌파)": "#1a7f37", "관심(조건부)": "#b7791f", "제외": "#c62828"}.get(vd[0], "#333")
+    fig.text(0.045, 0.955, f"{name} ({ticker}) · 미너비니 차트", fontsize=16, fontweight="bold")
+    fig.text(0.045, 0.925, f"기준일 {res['date']} 종가 {fmt(res['close'], cur)} · {res['stage'][0]}단계" +
+             (f" · 2단계 베이스 {res['base_no']}번째(근사)" if res.get("base_no") else "") + (" · 주봉 모드" if res["weekly"] else ""),
+             fontsize=10, color="#444")
+    fig.text(0.715, 0.94, f"차트 판정: {vd[0]}", fontsize=14, fontweight="bold", color=col, ha="left")
+    fig.text(0.715, 0.915, vd[1].replace("✕", "×")[:58], fontsize=8.5, color="#444", ha="left")
+
+    # 오른쪽 체크리스트
+    y = 0.985; dy = 0.0245
+    def line(sym, txt, val="", s_col="#333", bold=False, size=8.3):
+        nonlocal y
+        tx.text(0.0, y, sym, fontsize=size + 0.5, color=s_col, transform=tx.transAxes, va="top", fontweight="bold")
+        tx.text(0.06, y, txt, fontsize=size, transform=tx.transAxes, va="top", fontweight="bold" if bold else "normal")
+        if val: tx.text(1.0, y, val, fontsize=size - 0.4, transform=tx.transAxes, va="top", ha="right", color="#555")
+        y -= dy
+    def head(t):
+        nonlocal y
+        y -= 0.006
+        tx.text(0.0, y, t, fontsize=9.5, fontweight="bold", transform=tx.transAxes, va="top", color="#0d47a1")
+        tx.plot([0, 1], [y - 0.021, y - 0.021], color="#0d47a1", linewidth=0.6, transform=tx.transAxes)
+        y -= dy + 0.004
+    tt = res["tt"]
+    head(f"① 트렌드 템플릿 (필수 8) — ○ {sum(1 for x in tt if x[4]=='ok')}/8")
+    for x in tt:
+        line(SYM[x[4]], f"{x[0]}. {x[1]}", x[3][:26], SYM_C[x[4]])
+    st = res["stage"]
+    head("② 단계")
+    line("○" if st[0] == 2 else "×", f"{st[0]}단계", (st[1] or "")[:34], SYM_C["ok" if st[0] == 2 else "ng"])
+    if res.get("base_no"):
+        line("○" if res["base_no"] <= 2 else "△", f"2단계 베이스 {res['base_no']}번째(근사)", "1~2 우선, 3↑ 감점", SYM_C["ok" if res["base_no"] <= 2 else "mid"])
+    head(f"③ VCP 필수 — 상태: {v.get('status', '')}")
+    if not v.get("must"):
+        line("–", v.get("status", "확인 불가"), "", SYM_C["na"])
+    for x in v.get("must", []):
+        line("○" if x[3] else "×", x[0], f"{x[2]} (기준 {x[1]})"[:34], SYM_C["ok" if x[3] else "ng"])
+    if v.get("must"):
+        head(f"④ 감점 — {v.get('minus_n', 0)}개 (3개↑ 최대 관심)")
+        for x in v.get("minus", []):
+            line("×" if x[1] else "·", x[0], (x[2] if len(x) > 2 else ""), SYM_C["ng" if x[1] else "na"], size=7.9)
+    head("⑤ 가격 계획" + ("" if plan else " (피벗 -5%~+5% 밖 → 참고값)"))
+    plan = res.get("plan")
+    if plan:
+        for a, b in (("피벗 / 현재 거리", f"{fmt(plan['pivot'], cur)} / {plan['dist']:+.1f}%"),
+                     ("매수 범위 상단(+5%)", fmt(plan["buy_top"], cur)),
+                     ("손절(마지막 수축 저점, -10% 상한)", f"{fmt(plan['stop'], cur)} ({plan['stop_pct']:+.1f}%)"),
+                     ("본전 이동(+2R)", fmt(plan["be_at"], cur)),
+                     ("1차 익절(+3R)", f"{fmt(plan['t1'], cur)} ({plan['t1_pct']:+.1f}%)"),
+                     ("돌파 거래량(50일 평균×1.4)", f"{plan['bo_vol']:,.0f}")):
+            line("·", a, b)
+    else:
+        line("–", "피벗 없음", v.get("status", ""), SYM_C["na"])
+    rs = res.get("rs")
+    if rs and rs.get("ok"):
+        line("·", "RS 점수(가중 수익률)", f"{rs['score']:+.0f}%" + (f" · 지수 대비 {rs['rel']:+.0f}%p" if rs.get("rel") is not None else ""))
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("csv"); ap.add_argument("--name", required=True); ap.add_argument("--ticker", required=True)
+    ap.add_argument("--cur", default="$"); ap.add_argument("--out", required=True)
+    ap.add_argument("--index"); ap.add_argument("--universe"); ap.add_argument("--show", type=int, default=250)
+    ap.add_argument("--weekly", action="store_true")
+    a = ap.parse_args()
+    setup_font()
+    R = me.load(a.csv); me._DATES[:] = [r["date"] for r in R]
+    if len(R) < (60 if a.weekly else 260):
+        print(f"경고: {'주봉' if a.weekly else '일봉'} {len(R)}개 — 200일선·52주 판정에 부족(일봉 260개 이상 권장). 계산 불가 항목은 '–'로 표시.")
+    I = me.load(a.index) if a.index else None
+    U = me.minervini_rs.load_universe(a.universe) if a.universe else None
+    res = me.analyze(R, I, U, a.ticker, weekly=a.weekly)
+    print(me.summary(res))
+    draw(R, res, a.name, a.ticker, a.cur, a.out, a.show, I)
+    print("png:", os.path.abspath(a.out))
+
+
+if __name__ == "__main__":
+    main()

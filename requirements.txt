@@ -1,0 +1,6 @@
+matplotlib>=3.7
+# 아래는 CANSLIM PNG/PDF 출력용(없으면 HTML로 대체 출력)
+playwright
+pypdf
+# 한글 글꼴이 없는 환경용(또는 fonts/ 폴더의 NanumGothic 사용)
+koreanize-matplotlib

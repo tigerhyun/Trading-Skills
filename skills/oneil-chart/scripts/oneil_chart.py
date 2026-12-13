@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""오닐차트: 주봉 CSV → 오닐 매수(B)·매도(S) 타점 차트 PNG + 신호 요약.
+
+사용: python3 oneil_chart.py weekly.csv --name "A10 Networks" --ticker ATEN --cur '$' --out ATEN_ONeil.png
+CSV 열: date,open,high,low,close,volume (주봉, 최근 약 2년, 순서 무관)
+
+규칙(윌리엄 오닐) — 상세는 SKILL.md 표
+  베이스·피벗: oneil_base.py(canslim-analysis와 공용)가 판정. 피벗 = 핸들 고점 > 더블바텀 가운데 고점 > 좌측 고점.
+  B  : 유효 베이스의 피벗을 주봉 종가로 돌파 + 거래량 직전 10주 평균 1.4배 이상. 매수가 = 피벗. 종가 +5% 초과면 '추격 구간'.
+       거래량 미달·베이스 무효 돌파는 ×(매수 아님). 손절 뒤 같은 베이스 재돌파는 새 B.
+  손절: 매수가 -8% 이하로 주중 저가가 내려간 첫 주.   ▼: 돌파 후 종가가 피벗 아래로 재진입(경고).
+  S1 : 고가가 매수가 +20%에 처음 닿은 주. 돌파 후 3주 안에 +20%면 8주 보유(그동안 손절만 봄).
+  S2 : 주봉 종가 10주선 이탈 + (거래량 10주 평균 이상 또는 2주 연속 이탈). 사이클 종료.
+  SC : B 8주 후 상승 주마다 그 주까지의 정보로 ①18주↑ ②최대 주간 상승 ③최대 주간 거래량 ④3주 +25%↑ 점검.
+       [①+②~④ 중 2개] 또는 [②③④ 모두]면 그 주 종가 매도.
+  다음 계획: 진행 중 사이클이 없으면 현재 베이스의 피벗으로 손절 -8%·익절 +20~25% 선을 그림.
+"""
+import argparse, csv, json, math, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import oneil_base as ob
+import oneil_rs
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import font_manager as fm
+
+def setup_font():
+    for f in fm.findSystemFonts():
+        if "NotoSansCJK" in f or "NotoSansKR" in f or "Nanum" in f:
+            fm.fontManager.addfont(f)
+    for name in ("Noto Sans CJK KR", "NanumGothic", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo"):  # 뒤 둘은 PC(Windows·Mac)
+        if any(name == x.name for x in fm.fontManager.ttflist):
+            plt.rcParams["font.family"] = name; break
+    plt.rcParams["axes.unicode_minus"] = False
+    if "text.parse_math" in plt.rcParams: plt.rcParams["text.parse_math"] = False  # $ 기호를 수식으로 해석하지 않음
+
+def load(path):
+    rows = []
+    for x in csv.DictReader(open(path, encoding="utf-8-sig")):
+        try:
+            rows.append({"date": x["date"][:10], **{k: float(str(x[k]).replace(",", "")) for k in ("open", "high", "low", "close", "volume")}})
+        except (KeyError, ValueError):
+            continue
+    rows.sort(key=lambda r: r["date"])
+    # 같은 주(월요일 기준)에 행이 두 개 이상이면(예: 진행 중인 주의 실시간 행) 한 주봉으로 합침
+    import datetime as _dt
+    merged = {}
+    for r in rows:
+        d = _dt.date.fromisoformat(r["date"]); wk = (d - _dt.timedelta(days=d.weekday())).isoformat()
+        if wk not in merged:
+            merged[wk] = dict(r, date=wk)
+        else:
+            m = merged[wk]; m["high"] = max(m["high"], r["high"]); m["low"] = min(m["low"], r["low"])
+            m["close"] = r["close"]; m["volume"] += r["volume"]
+    return list(merged.values())
+
+def analyze(R, stop_pct=8, tgt=(20, 25), idx_close=None):
+    """B = oneil_base의 베이스 돌파 중 '유효 베이스 + 돌파 거래량 1.4배 이상'인 주. 매수가 = 피벗."""
+    c = [r["close"] for r in R]
+    ma10 = [sum(c[i-9:i+1]) / 10 if i >= 9 else None for i in range(len(R))]
+    ma40 = [sum(c[i-39:i+1]) / 40 if i >= 39 else None for i in range(len(R))]
+    vavg = lambda k: sum(x["volume"] for x in R[max(0, k-10):k]) / max(1, min(10, k))
+    base = ob.analyze(R, idx_close)
+    cycles, busy_until, skipped = [], -1, []
+    for ev in base["events"]:
+        i = ev["i"]
+        if not ev["buy"]:
+            skipped.append(ev); continue
+        if i <= busy_until: continue
+        pv = ev["pivot"]
+        cyc = {"b": i, "pivot": pv, "buy": pv, "wclose": c[i], "chase": ev["chase"], "volx": ev["volx"], "event": ev}
+        buy = pv; stop = buy * (1 - stop_pct / 100); t1 = buy * (1 + tgt[0] / 100)
+        hold8 = any(R[k]["high"] >= t1 for k in range(i, min(i + 4, len(R))))
+        cyc["hold8"] = hold8
+        end = None; mg, mv = -9.0, 0.0
+        for k in range(i + 1, len(R)):
+            if "stop" not in cyc and "s1" not in cyc and R[k]["low"] <= stop:
+                cyc["stop"] = k; end = k; break
+            if "below_pivot" not in cyc and c[k] < pv:
+                cyc["below_pivot"] = k          # 돌파 후 피벗 아래 종가 재진입(경고, 사이클은 유지)
+            if "s1" not in cyc and R[k]["high"] >= t1 and (not hold8 or k >= i + 8):
+                cyc["s1"] = k
+            g = c[k] / c[k-1] - 1; newg = g > mg and g > 0; newv = R[k]["volume"] > mv
+            mg = max(mg, g); mv = max(mv, R[k]["volume"])
+            r3 = c[k] / c[k-3] - 1 >= 0.25 if k >= 3 else False
+            sig = {"18주 이상": k - i >= 18, "최대 주간 상승": newg, "최대 주간 거래량": newv, "3주 +25%↑": r3}
+            late = sum(v for kk, v in sig.items() if kk != "18주 이상")
+            if g > 0 and k - i >= 8 and ((sig["18주 이상"] and late >= 2) or late >= 3):
+                cyc["sc"] = k; cyc["climax_sig"] = sig; end = k; break
+            if hold8 and k < i + 8:
+                continue                        # 8주 보유 중에는 손절만 본다
+            if ma10[k] is not None and c[k] < ma10[k]:
+                heavy = R[k]["volume"] >= vavg(k)
+                twice = ma10[k-1] is not None and c[k-1] < ma10[k-1]
+                if heavy or twice:              # 대량 이탈, 또는 2주 연속 종가 이탈
+                    cyc["s2"] = k; cyc["s2_why"] = "대량 이탈" if heavy else "2주 연속 이탈"; end = k; break
+        seg = range(i, (end if end is not None else len(R) - 1) + 1)
+        top = max(seg, key=lambda k: R[k]["high"]); cyc["top"] = top
+        cyc["ext40"] = (R[top]["high"] / ma40[top] - 1) * 100 if ma40[top] else None
+        cyc["climax"] = "sc" in cyc
+        cyc["active"] = end is None
+        cycles.append(cyc)
+        busy_until = end if end is not None else len(R)
+    return ma10, ma40, cycles, base, skipped
+
+def fmt(v, cur):
+    if cur == "$": return (r"\$" if "text.parse_math" not in plt.rcParams else "$") + f"{v:,.2f}"
+    return f"{v:,.0f}{cur}"
+
+def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, skipped=(), idx_close=None):
+    RP = 14 if cur == "$" else 18                 # 오른쪽 계획선 라벨 여백(주 단위)
+    n0 = max(0, len(R) - show)
+    for cy in cycles:  # 표시 구간 안에서 끝나는(또는 진행 중인) 사이클은 B부터 보이게 앞당김
+        e = cy.get("sc", cy.get("s2", cy.get("stop", len(R) - 1)))
+        if e >= n0 and cy["b"] < n0 + 2: n0 = max(0, cy["b"] - 8)
+    V = R[n0:]; n = len(V)
+    if idx_close:
+        fig, (ax, axr, av) = plt.subplots(3, 1, figsize=(12, 7.2), sharex=True, gridspec_kw={"height_ratios": [4, 0.7, 1], "hspace": 0.04})
+    else:
+        fig, (ax, av) = plt.subplots(2, 1, figsize=(12, 6.6), sharex=True, gridspec_kw={"height_ratios": [4, 1], "hspace": 0.04}); axr = None
+    up, dn = "#d32f2f", "#1565c0"
+    for j, r in enumerate(V):
+        col = up if r["close"] >= r["open"] else dn
+        ax.vlines(j, r["low"], r["high"], color=col, linewidth=0.9)
+        lo, hi = sorted((r["open"], r["close"]))
+        ax.add_patch(plt.Rectangle((j - 0.33, lo), 0.66, max(hi - lo, (r["high"] - r["low"]) * 0.03 + 1e-9), color=col, linewidth=0))
+        av.bar(j, r["volume"], color=col, width=0.66, alpha=0.75)
+    xs = [j for j in range(n) if ma10[n0 + j] is not None]
+    ax.plot(xs, [ma10[n0 + j] for j in xs], color="#f39c12", linewidth=1.8)
+    if idx_close:  # RS선(종목/지수): 가격 패널 하단 20% 띠에 정규화해서 그림, 52주 최고치는 점
+        rl = [(j, V[j]["close"] / idx_close[V[j]["date"]]) for j in range(n) if V[j]["date"] in idx_close]
+        if len(rl) > 5:
+            vals = [v for _, v in rl]
+            axr.plot([j for j, _ in rl], vals, color="#455a64", linewidth=1.1)
+            jmax = max(rl, key=lambda x: x[1]); axr.plot([jmax[0]], [jmax[1]], marker="o", ms=3.5, color="#455a64")
+            axr.text(rl[-1][0] + 0.8, rl[-1][1], "RS선(종목/지수)", fontsize=7, color="#455a64", va="center")
+        axr.set_yticks([])
+        for sp in ("top", "left", "right"): axr.spines[sp].set_visible(False)
+    lo_all = min(r["low"] for r in V); hi_all = max(r["high"] for r in V)
+    last = R[-1]; act = cycles[-1] if cycles and cycles[-1]["active"] else None
+    plan_hi = None
+    if act:
+        plan_hi = act["buy"] * 1.25
+    else:
+        pv = (base or {}).get("current", {}).get("pivot")
+        if pv and last["close"] < pv * 1.05: plan_hi = pv * 1.25
+    ymax = max(hi_all, plan_hi or 0); rng = ymax - lo_all
+    vis = sum(1 for cy in cycles if cy["b"] >= n0)
+    nl = 2 if vis <= 1 else 3                      # 라벨 줄 수(사이클이 많으면 3줄)
+    lo_f = [0.035, 0.115, 0.195][:nl]; hi_f = [0.06, 0.14, 0.22][:nl]
+    T = 1 / (1 - (lo_f[-1] + 0.05) - (hi_f[-1] + 0.05))
+    LOG = ymax / max(lo_all, 1e-9) > 3.5             # 가격 범위가 3.5배 넘으면 로그 눈금
+    fw = (lambda v: math.log10(v)) if LOG else (lambda v: v)
+    bw = (lambda v: 10 ** v) if LOG else (lambda v: v)
+    tl, th = fw(lo_all), fw(ymax); tr = th - tl
+    t0, t1 = tl - tr * (lo_f[-1] + 0.05) * T, th + tr * (hi_f[-1] + 0.05) * T
+    if LOG: ax.set_yscale("log")
+    y0, y1 = bw(t0), bw(t1); ax.set_ylim(y0, y1); H = y1 - y0
+    lanes = {False: [bw(t0 + (t1 - t0) * f) for f in lo_f], True: [bw(t1 - (t1 - t0) * f) for f in hi_f]}
+    box = lambda fc: dict(boxstyle="round,pad=0.3", fc=fc, ec="none")
+    FS = 8.0 if vis <= 1 else 7.2
+    XU = (n + RP + 1) / (12 * (0.92 - 0.02))        # x 단위 / 인치
+    placed = {(side, L): [] for side in (False, True) for L in range(nl)}
+    def half_w(text, fs):
+        w = max(sum(1.0 if ord(ch) > 0x2E80 else 0.6 for ch in line) for line in text.split("\n"))
+        return (w * fs / 72 + 0.12) / 2 * XU
+    def place(xp, hw, side):
+        best = None
+        for L in range(nl):
+            for step in range(0, n):
+                for sgn in ((0,) if step == 0 else (1, -1)):
+                    x = min(max(xp + sgn * step, hw - 1), n + 10 - hw)
+                    if all(x + hw < a0 or x - hw > a1 for a0, a1 in placed[(side, L)]):
+                        cost = abs(x - xp) + L * 6
+                        if best is None or cost < best[0]: best = (cost, x, L)
+                        break
+                else:
+                    continue
+                break
+        if best is None: best = (0, xp, 0)
+        _, x, L = best; placed[(side, L)].append((x - hw, x + hw))
+        return x, lanes[side][L]
+    def J(i): return i - n0
+    def ann(text, i, yv, fc, want_hi, k=0, dx=0, plain=False):
+        xj = J(i); fs = FS - (0.4 if plain else 0)
+        x, y = place(xj + dx, half_w(text, fs), want_hi)
+        if plain:
+            ax.annotate(text, xy=(xj, yv), xytext=(x, y), fontsize=fs, color="#444", ha="center", va="center",
+                        arrowprops=dict(arrowstyle="-", color="#999", lw=0.8))
+        else:
+            ax.annotate(text, xy=(xj, yv), xytext=(x, y), fontsize=fs, fontweight="bold", color="#fff",
+                        ha="center", va="center", bbox=box(fc), arrowprops=dict(arrowstyle="-|>", color=fc, lw=1.3))
+    lines = []
+    for k, cy in enumerate(cycles):
+        b = cy["b"]; buy = cy["buy"]
+        if b < n0: continue
+        jb = J(b)
+        ax.hlines(cy["pivot"], max(jb - 9, 0), jb, color="#7b1fa2", linewidth=1, linestyle="--")
+        ax.text(max(jb - 9, 0), cy["pivot"], f"피벗 {fmt(cy['pivot'], cur)}", fontsize=7.5, color="#7b1fa2", va="bottom")
+        gapc = (cy["wclose"] / buy - 1) * 100; bs = cy["event"]["base"]
+        btxt = f"B 매수 {fmt(buy, cur)}(피벗)\n{bs['type']} {bs['stage']}단계·깊이 {bs['depth_pct']:.0f}%·{bs['weeks']}주\n종가 {gapc:+.1f}% · 거래량 {cy['volx']:.1f}배"
+        if cy["chase"]: btxt += "\n※ 추격 구간"
+        ann(btxt, b, V[jb]["low"], "#7b1fa2", False, k, dx=-2)
+        lines.append(f"B  {R[b]['date']} 주 {bs['type']}({bs['stage']}단계, 깊이 {bs['depth_pct']}%, {bs['weeks']}주) 피벗 {fmt(buy, cur)}({cy['event']['pivot_src']}) 돌파 매수(주봉 종가 {fmt(cy['wclose'], cur)}, 피벗 대비 {gapc:+.1f}%, 거래량 10주 평균 {cy['volx']:.1f}배)"
+                     + (" — 추격 구간: 종가 기준 신규 매수 금지, 피벗~+5% 되돌림 때만" if cy["chase"] else ""))
+        if "below_pivot" in cy:
+            bp = cy["below_pivot"]; ax.plot([J(bp)], [R[bp]["close"]], marker="v", ms=6, color="#555", zorder=6)
+            lines.append(f"경고 {R[bp]['date']} 주 종가 {fmt(R[bp]['close'], cur)}로 피벗 아래 재진입(돌파 실패 징후)")
+        end = cy.get("s1", cy.get("stop", cy.get("s2", min(b + 8, len(R) - 1))))
+        ax.hlines(buy * 0.92, jb, min(J(end), n - 1), color="#c62828", linewidth=1.1, linestyle=":")
+        if "stop" not in cy:
+            ax.text(min(J(end), n - 1) + 0.5, buy * 0.92, f"손절 {fmt(buy*0.92, cur)}", fontsize=6.6, color="#c62828", va="center")
+        if "stop" in cy:
+            s = cy["stop"]; ann(f"손절 -8%\n{fmt(buy*0.92, cur)}", s, buy * 0.92, "#c62828", False, k + 1, dx=2)
+            lines.append(f"손절 {R[s]['date']} 주 {fmt(buy*0.92, cur)} (-8%)")
+        if "s1" in cy:
+            s = cy["s1"]
+            ax.axhspan(buy * 1.20, buy * 1.25, xmin=(jb + 1.5) / (n + RP + 1), xmax=(J(s) + 4.5) / (n + RP + 1), color="#2e7d32", alpha=0.15)
+            note = "8주 보유 후" if cy["hold8"] else f"{s - b}주차"
+            ann(f"S1 익절 +20~25% ({note})\n{fmt(buy*1.2, cur)}~{fmt(buy*1.25, cur)}", s, buy * 1.22, "#2e7d32", True, k, dx=-3)
+            lines.append(f"S1 {R[s]['date']} 주 익절 구간 {fmt(buy*1.2, cur)}~{fmt(buy*1.25, cur)} (+20~25%, {note})" + (" — 3주 내 +20%로 8주 보유 예외 적용" if cy["hold8"] else ""))
+        t = cy["top"]; tg = (R[t]["high"] / buy - 1) * 100
+        if "stop" in cy:
+            continue
+        if cy["climax"]:
+            sc = cy["sc"]; rr = (R[sc]["close"] / buy - 1) * 100
+            sig_txt = ", ".join(f"{kk}{'○' if vv else '✕'}" for kk, vv in cy["climax_sig"].items())
+            ann(f"SC 클라이맥스 매도\n종가 {fmt(R[sc]['close'], cur)} ({rr:+.0f}%)", sc, R[sc]["high"], "#e65100", True, k + 1, dx=0)
+            lines.append(f"SC {R[sc]['date']} 주 클라이맥스 매도, 종가 {fmt(R[sc]['close'], cur)} ({rr:+.0f}%) [{sig_txt}]")
+        else:
+            ann(f"고점 {fmt(R[t]['high'], cur)} (+{tg:.0f}%)\n클라이맥스 신호 없음", t, R[t]["high"], None, True, plain=True)
+        if not cy["climax"]:
+            lines.append(f"고점 {R[t]['date']} 주 {fmt(R[t]['high'], cur)} (+{tg:.0f}%) — 클라이맥스 신호 없음"
+                         + (f" (40주선 대비 +{cy['ext40']:.0f}%)" if cy["ext40"] is not None else ""))
+        if "s2" in cy:
+            s = cy["s2"]; r = (R[s]["close"] / buy - 1) * 100
+            vx = R[s]["volume"] / (sum(x["volume"] for x in R[s-10:s]) / 10)
+            ann(f"S2 10주선 {cy['s2_why']}\n종가 {fmt(R[s]['close'], cur)} ({r:+.0f}%)", s, R[s]["close"], "#1565c0", False, k + 1, dx=3)
+            lines.append(f"S2 {R[s]['date']} 주 종가 {fmt(R[s]['close'], cur)} ({r:+.0f}%), 10주선 {fmt(ma10[s], cur)} {cy['s2_why']}, 거래량 {vx:.1f}배")
+        if cy["active"]:
+            lines.append(f"진행 중: 현재 {fmt(last['close'], cur)} ({(last['close']/buy-1)*100:+.0f}%), 10주선 {fmt(ma10[-1], cur)} — 주봉 종가 이탈 시 S2")
+    for ev in skipped:  # 매수 아닌 돌파(거래량 미달·베이스 무효)
+        i = ev["i"]
+        if i < n0: continue
+        why = "거래량 미달" if ev["valid_base"] else "베이스 무효"
+        ax.plot([J(i)], [R[i]["high"]], marker="x", ms=6, color="#888", zorder=6)
+        ax.text(J(i), R[i]["high"], f" {why}\n {ev['volx']:.1f}배", fontsize=6.2, color="#777", va="bottom")
+        lines.append(f"돌파 {ev['date']} 주 피벗 {fmt(ev['pivot'], cur)}, 거래량 {ev['volx']:.1f}배 — {why}라 매수 아님({ev['base']['type']}, 깊이 {ev['base']['depth_pct']}%, {ev['base']['weeks']}주)")
+    lines.append(f"주봉 데이터 한계: 장중에만 피벗을 넘고 종가로 실패한 주 {base['intraweek_fails']}회는 B에서 빠짐(실제 매수였다면 손절 가능) → 복기 수익률은 낙관적")
+    # 오른쪽 계획선
+    nx = n - 1
+    def plan(level, label, col, ls, bold=False, va="center"):
+        ax.hlines(level, nx - 1, nx + 6, color=col, linewidth=1.1, linestyle=ls)
+        if label: ax.text(nx + 6.3, level, label, fontsize=7.6, color=col, va=va, fontweight="bold" if bold else "normal")
+    if act:
+        buy = act["buy"]
+        plan(buy * 1.25, f"익절 +20~25%\n{fmt(buy*1.2, cur)}~{fmt(buy*1.25, cur)}", "#2e7d32", "--", va="bottom"); plan(buy * 1.20, "", "#2e7d32", "--")
+        plan(buy * 0.92, f"손절 -8% {fmt(buy*0.92, cur)}", "#c62828", ":", va="top")
+        hy = buy * 0.92 * (0.88 if LOG else 1) - (0 if LOG else H * 0.06)
+        lines.append(f"현재 상태: {base['current']['status']} (보유 사이클 진행 중)")
+        ax.text(nx + 6.3, hy, f"보유 중 관리선\n현재 {fmt(last['close'], cur)} (매수가 대비 {(last['close']/buy-1)*100:+.0f}%)", fontsize=7.4, color="#333", va="top")
+    else:
+        cb = base["current"]; pv = cb.get("pivot")
+        st = cb["status"]
+        if pv and last["close"] < pv * 1.05 and not st.startswith("무효"):
+            bs = cb["base"]
+            ax.hlines(pv, max(0, nx - 20), nx, color="#7b1fa2", linewidth=1, linestyle="--")
+            plan(pv * 1.25, f"익절 +20~25%\n{fmt(pv*1.2, cur)}~{fmt(pv*1.25, cur)}", "#2e7d32", "--", va="bottom"); plan(pv * 1.20, "", "#2e7d32", "--")
+            plan(pv, f"다음 B 피벗 {fmt(pv, cur)}", "#7b1fa2", "--", True, va="bottom"); plan(pv * 0.92, f"손절 -8% {fmt(pv*0.92, cur)}", "#c62828", ":", va="top")
+            hy = pv * 0.92 * (0.88 if LOG else 1) - (0 if LOG else H * 0.06)
+            ax.text(nx + 6.3, hy, f"상태: {st}\n{bs['type']} {bs['stage']}단계\n깊이 {bs['depth_pct']:.0f}%·{bs['weeks']}주\n현재 {fmt(last['close'], cur)}\n(피벗 {(last['close']/pv-1)*100:+.1f}%)", fontsize=7.2, color="#333", va="top")
+            lines.append(f"현재 상태: {st} — {bs['type']} {bs['stage']}단계, 깊이 {bs['depth_pct']}%, {bs['weeks']}주, 피벗 {fmt(pv, cur)}({cb['pivot_src']}), 현재 {fmt(last['close'], cur)} ({(last['close']/pv-1)*100:+.1f}%)")
+            lines.append(f"다음 계획: 피벗 {fmt(pv, cur)}, 매수범위 상단 {fmt(pv*1.05, cur)}, 손절 {fmt(pv*0.93, cur)}~{fmt(pv*0.92, cur)}, 익절 {fmt(pv*1.2, cur)}~{fmt(pv*1.25, cur)}")
+        else:
+            lines.append(f"현재 상태: {st}" + (f" (피벗 {fmt(pv, cur)} 대비 {(last['close']/pv-1)*100:+.1f}%)" if pv else "") + " — 신규 매수 자리 아님, 다음 베이스를 기다림")
+            ax.text(nx + 2, last["close"], f"현재 {fmt(last['close'], cur)}\n{st}", fontsize=7.4, color="#333", va="center")
+        if cb.get("must"):
+            m_ok = sum(1 for _, v in cb["must"] if v); p = sum(1 for _, v in cb["minus"] if v)
+            lines.append(f"컵위드핸들 체크리스트(초안): 필수 {m_ok}/10, 감점 {p}/8 — 미충족: " + ", ".join(k for k, v in cb["must"] if v is False))
+    ax.plot([nx], [last["close"]], marker="o", ms=4, color="#333", zorder=5)
+    ax.set_xlim(-1, n + RP)
+    ax.yaxis.tick_right(); ax.grid(axis="y", color="#eee", linewidth=0.6)
+    for a in (ax, av):
+        for sp in ("top", "left"): a.spines[sp].set_visible(False)
+    av.yaxis.tick_right(); av.tick_params(axis="y", labelsize=7)
+    av.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, p: f"{v/1e6:g}M" if v >= 1e6 else f"{v/1e3:g}K"))
+    ticks = [j for j, r in enumerate(V) if j > 0 and r["date"][5:7] != V[j-1]["date"][5:7]]
+    av.set_xticks(ticks); av.set_xticklabels([f"{V[t]['date'][2:4]}.{int(V[t]['date'][5:7])}" for t in ticks], fontsize=8)
+    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, p: f"{v:,.0f}" if v >= 1000 else f"{v:g}"))
+    if LOG:
+        ax.yaxis.set_major_locator(matplotlib.ticker.LogLocator(base=10, subs=(1, 2, 3, 5, 7)))
+        ax.yaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+        ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, p: f"{v:,.0f}" if v >= 1000 else f"{v:g}"))
+    ax.set_yticks([t for t in ax.get_yticks() if lo_all * 0.7 <= t <= y1]); ax.set_ylim(y0, y1)
+    ax.tick_params(axis="y", labelsize=8)
+    ax.set_title(f"{name} ({ticker}) 주봉 · 오닐 매수(B)·매도(S) 타점", fontsize=13, fontweight="bold", loc="left")
+    ax.set_title("주황선 = 10주 이동평균선", fontsize=8, color="#e67e00", loc="right")
+    fig.text(0.01, 0.004, "규칙: B=유효 베이스(깊이≤50%, 평평 5주·컵 7주↑)의 피벗을 주봉 종가로 돌파 + 거래량 10주 평균 1.4배↑, 매수가=피벗, 종가 +5% 초과면 추격 구간 · ×=매수 아닌 돌파 · 손절 -8%·S1 +20~25%(3주 내 +20%면 8주 보유)\n"
+             f"S2=10주선 대량 이탈 또는 2주 연속 이탈(8주 보유 중 제외) · ▼=피벗 아래 재진입 경고 · SC=클라이맥스(B 8주 후, 돌파 이후 최대 주간 상승·최대 거래량·3주 +25% 조건) · 데이터 마지막 주 {R[-1]['date']}", fontsize=6.8, color="#555", linespacing=1.4)
+    fig.subplots_adjust(left=0.02, right=0.92, top=0.94, bottom=0.09)
+    fig.savefig(out, dpi=170); plt.close(fig)
+    return lines
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("csv"); ap.add_argument("--name", required=True); ap.add_argument("--ticker", required=True)
+    ap.add_argument("--cur", default="$", help="'$' 또는 '원'"); ap.add_argument("--out", required=True)
+    ap.add_argument("--show", type=int, default=66, help="표시할 주 수")
+    ap.add_argument("--index", help="같은 기간 지수 주봉 CSV(RS선 판정용, 선택)")
+    ap.add_argument("--universe", help="build_rs_universe.py로 만든 RS 유니버스 CSV(RS 백분위, 선택)")
+    a = ap.parse_args()
+    setup_font()
+    R = load(a.csv)
+    if len(R) < 40: sys.exit("주봉이 40주 미만입니다. 약 2년(104주)을 넣으세요.")
+    ic = {r["date"]: r["close"] for r in load(a.index)} if a.index else None
+    ma10, ma40, cyc, base, skipped = analyze(R, idx_close=ic)
+    lines = draw(R, ma10, cyc, a.name, a.ticker, a.cur, a.out, show=a.show, base=base, skipped=skipped, idx_close=ic)
+    if a.index:
+        uni = oneil_rs.load_universe(a.universe) if a.universe else None
+        lines.append(oneil_rs.summary(oneil_rs.compute(R, load(a.index), uni)))
+    else:
+        lines.append("RS: --index(지수 주봉)가 없어 RS선·가중 RS 확인 불가")
+    print("\n".join(lines) if lines else "표시 구간에 B 신호 없음")
+    print("png:", os.path.abspath(a.out))
+
+if __name__ == "__main__":
+    main()

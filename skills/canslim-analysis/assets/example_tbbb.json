@@ -1,0 +1,172 @@
+{
+ "title": "BBB Foods (TBBB) · CANSLIM 판정",
+ "subtitle": "멕시코 식료품 하드디스카운트 'Tiendas 3B' · NYSE · 주가 $67.35 (2026-12-04 종가), 52주 고점 $70.26",
+ "unit": "백만 멕시코 페소 (IFRS)",
+ "note_extra": "검증: 2025년 4개 분기 합 78,153 = 회사 발표치. 200일선은 노트 기준(+48.7%) 역산. M항목은 SPY·QQQ 일별 시세로 계산(ETF 거래량을 지수 거래량 대용).",
+ "conclusion": "충족 3(N·L·I)·부분 2(C·S)·미충족 2(A·M). 매출 +40% 가속, 11/3 거래량 3배 돌파 후 고점 -4% 유지, 기관 순매수로 주도주 요건은 갖췄지만, 흑자가 외환이익 덕분이라 핵심 이익 항목(C★·A)이 미달입니다. 시장도 분산일 8회로 신규 진입 보류 구간입니다.",
+ "quarters": [
+  {
+   "q": "4Q22",
+   "revenue": 9416,
+   "net_income": 19.09
+  },
+  {
+   "q": "1Q23",
+   "revenue": 9692,
+   "net_income": 58.83
+  },
+  {
+   "q": "2Q23",
+   "revenue": 10646,
+   "net_income": 71.05
+  },
+  {
+   "q": "3Q23",
+   "revenue": 11425,
+   "net_income": -339.05
+  },
+  {
+   "q": "4Q23",
+   "revenue": 12316,
+   "net_income": -96.98
+  },
+  {
+   "q": "1Q24",
+   "revenue": 12684,
+   "net_income": -230.86
+  },
+  {
+   "q": "2Q24",
+   "revenue": 13574,
+   "net_income": 331.26
+  },
+  {
+   "q": "3Q24",
+   "revenue": 14834,
+   "net_income": 257.6
+  },
+  {
+   "q": "4Q24",
+   "revenue": 16347,
+   "net_income": -23.57
+  },
+  {
+   "q": "1Q25",
+   "revenue": 17132,
+   "net_income": -86.98
+  },
+  {
+   "q": "2Q25",
+   "revenue": 18770,
+   "net_income": -286.08
+  },
+  {
+   "q": "3Q25",
+   "revenue": 20279,
+   "net_income": -1424
+  },
+  {
+   "q": "4Q25",
+   "revenue": 21972,
+   "net_income": -1043
+  },
+  {
+   "q": "1Q26",
+   "revenue": 22860,
+   "net_income": -558.26
+  },
+  {
+   "q": "2Q26",
+   "revenue": 26037,
+   "net_income": -386.34
+  },
+  {
+   "q": "3Q26",
+   "revenue": 28445,
+   "net_income": 23.26
+  }
+ ],
+ "watch_box": {
+  "title": "다음 확인 (4Q26, 2027년 3월 초)",
+  "items": [
+   "외환이익 없이 순이익 흑자 → C★ 통과",
+   "현재 3~4주째 횡보 → 새 베이스 완성 후 $70.26 돌파 여부"
+  ]
+ },
+ "risk_box": {
+  "title": "리스크",
+  "items": [
+   "EV/EBITDA 약 33배, 동종의 1.5~2배(노트)",
+   "기관 68%·신규 진입 많음 → 시장 하락 시 동반 매도"
+  ]
+ },
+ "sources": "stockanalysis.com(분기 재무·통계·주가·SPY/QQQ), 회사 3Q26 실적 발표, Earnings Whispers, MarketChameleon, holdingsintel·vcpscanner·13foresight(13F), BBB Foods 노트(heyjojo Notion).",
+ "metrics": {
+  "surprise": {
+   "eps_actual": 0.01,
+   "eps_est": -0.15,
+   "rev_actual": 1.65,
+   "rev_est": 1.61
+  },
+  "roe": -67.3,
+  "fcf_ttm": 173.5,
+  "ni_ttm": -195.2,
+  "cash_unit": " $M",
+  "price": 67.35,
+  "high_52w": 70.26,
+  "ma200": 45.29,
+  "breakout": {
+   "date": "11/03",
+   "change": 10.5,
+   "volume": 2944308,
+   "avg_volume": 734207
+  },
+  "shares_change_yoy": 2.7,
+  "return_1y": 101.9,
+  "index_return_1y": 6.4,
+  "index_name": "S&P500",
+  "inst": {
+   "period": "3Q26",
+   "buyers": 62,
+   "sellers": 46,
+   "ownership": 68.3
+  },
+  "eps_now": 23.26,
+  "eps_prev": -1424,
+  "one_off_pct": 417,
+  "eps_note": "순이익 기준, 외환이익 Ps.97M",
+  "annual_eps_growth": [
+   null,
+   999,
+   null
+  ],
+  "annual_eps_labels": [
+   "'23",
+   "'24",
+   "'25"
+  ],
+  "new_driver": {
+   "desc": "동일점 매출 증가율",
+   "value": 20.5
+  },
+  "pivot": 60.0,
+  "dilution_pct": 27,
+  "dilution_note": "완전희석 기준(노트)",
+  "market_cap_usd_b": 8.12,
+  "quality_inst": {
+   "desc": "상위 3대 기관 1Q26 지분 증가/감소",
+   "buyers": 2,
+   "sellers": 0
+  }
+ },
+ "manual": {
+  "L2": {
+   "verdict": "na",
+   "status": "멕시코 하드디스카운트 업체별 점유율 수치 미확보(검색)"
+  }
+ },
+ "market_csv": {
+  "S&P500": "spy.csv",
+  "나스닥100": "qqq.csv"
+ }
+}
