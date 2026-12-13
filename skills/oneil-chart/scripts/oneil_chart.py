@@ -107,17 +107,20 @@ def fmt(v, cur):
     if cur == "$": return (r"\$" if "text.parse_math" not in plt.rcParams else "$") + f"{v:,.2f}"
     return f"{v:,.0f}{cur}"
 
-def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, skipped=(), idx_close=None):
+def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, skipped=(), idx_close=None, rs=None):
     RP = 14 if cur == "$" else 18                 # 오른쪽 계획선 라벨 여백(주 단위)
     n0 = max(0, len(R) - show)
     for cy in cycles:  # 표시 구간 안에서 끝나는(또는 진행 중인) 사이클은 B부터 보이게 앞당김
         e = cy.get("sc", cy.get("s2", cy.get("stop", len(R) - 1)))
         if e >= n0 and cy["b"] < n0 + 2: n0 = max(0, cy["b"] - 8)
     V = R[n0:]; n = len(V)
-    if idx_close:
-        fig, (ax, axr, av) = plt.subplots(3, 1, figsize=(12, 7.2), sharex=True, gridspec_kw={"height_ratios": [4, 0.7, 1], "hspace": 0.04})
-    else:
-        fig, (ax, av) = plt.subplots(2, 1, figsize=(12, 6.6), sharex=True, gridspec_kw={"height_ratios": [4, 1], "hspace": 0.04}); axr = None
+    # 레이아웃: 왼쪽 차트 + 오른쪽 조건 패널(미너비니 차트와 같은 양식)
+    fig = plt.figure(figsize=(17, 9.6))
+    hr = [4, 0.7, 1] if idx_close else [4, 1]
+    gs = fig.add_gridspec(len(hr), 2, width_ratios=[2.45, 1], height_ratios=hr, hspace=0.04, wspace=0.08,
+                          left=0.015, right=0.99, top=0.9, bottom=0.09)
+    ax = fig.add_subplot(gs[0, 0]); axr = fig.add_subplot(gs[1, 0], sharex=ax) if idx_close else None
+    av = fig.add_subplot(gs[-1, 0], sharex=ax); tx = fig.add_subplot(gs[:, 1]); tx.axis("off")
     up, dn = "#d32f2f", "#1565c0"
     for j, r in enumerate(V):
         col = up if r["close"] >= r["open"] else dn
@@ -159,7 +162,7 @@ def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, s
     lanes = {False: [bw(t0 + (t1 - t0) * f) for f in lo_f], True: [bw(t1 - (t1 - t0) * f) for f in hi_f]}
     box = lambda fc: dict(boxstyle="round,pad=0.3", fc=fc, ec="none")
     FS = 8.0 if vis <= 1 else 7.2
-    XU = (n + RP + 1) / (12 * (0.92 - 0.02))        # x 단위 / 인치
+    XU = (n + RP + 1) / (ax.get_position().width * fig.get_figwidth())  # x 단위 / 인치
     placed = {(side, L): [] for side in (False, True) for L in range(nl)}
     def half_w(text, fs):
         w = max(sum(1.0 if ord(ch) > 0x2E80 else 0.6 for ch in line) for line in text.split("\n"))
@@ -267,8 +270,7 @@ def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, s
             ax.hlines(pv, max(0, nx - 20), nx, color="#7b1fa2", linewidth=1, linestyle="--")
             plan(pv * 1.25, f"익절 +20~25%\n{fmt(pv*1.2, cur)}~{fmt(pv*1.25, cur)}", "#2e7d32", "--", va="bottom"); plan(pv * 1.20, "", "#2e7d32", "--")
             plan(pv, f"다음 B 피벗 {fmt(pv, cur)}", "#7b1fa2", "--", True, va="bottom"); plan(pv * 0.92, f"손절 -8% {fmt(pv*0.92, cur)}", "#c62828", ":", va="top")
-            hy = pv * 0.92 * (0.88 if LOG else 1) - (0 if LOG else H * 0.06)
-            ax.text(nx + 6.3, hy, f"상태: {st}\n{bs['type']} {bs['stage']}단계\n깊이 {bs['depth_pct']:.0f}%·{bs['weeks']}주\n현재 {fmt(last['close'], cur)}\n(피벗 {(last['close']/pv-1)*100:+.1f}%)", fontsize=7.2, color="#333", va="top")
+            # 상태·베이스 요약은 오른쪽 조건 패널에 표시
             lines.append(f"현재 상태: {st} — {bs['type']} {bs['stage']}단계, 깊이 {bs['depth_pct']}%, {bs['weeks']}주, 피벗 {fmt(pv, cur)}({cb['pivot_src']}), 현재 {fmt(last['close'], cur)} ({(last['close']/pv-1)*100:+.1f}%)")
             lines.append(f"다음 계획: 피벗 {fmt(pv, cur)}, 매수범위 상단 {fmt(pv*1.05, cur)}, 손절 {fmt(pv*0.93, cur)}~{fmt(pv*0.92, cur)}, 익절 {fmt(pv*1.2, cur)}~{fmt(pv*1.25, cur)}")
         else:
@@ -297,9 +299,116 @@ def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, s
     ax.set_title("주황선 = 10주 이동평균선", fontsize=8, color="#e67e00", loc="right")
     fig.text(0.01, 0.004, "규칙: B=유효 베이스(깊이≤50%, 평평 5주·컵 7주↑)의 피벗을 주봉 종가로 돌파 + 거래량 10주 평균 1.4배↑, 매수가=피벗, 종가 +5% 초과면 추격 구간 · ×=매수 아닌 돌파 · 손절 -8%·S1 +20~25%(3주 내 +20%면 8주 보유)\n"
              f"S2=10주선 대량 이탈 또는 2주 연속 이탈(8주 보유 중 제외) · ▼=피벗 아래 재진입 경고 · SC=클라이맥스(B 8주 후, 돌파 이후 최대 주간 상승·최대 거래량·3주 +25% 조건) · 데이터 마지막 주 {R[-1]['date']}", fontsize=6.8, color="#555", linespacing=1.4)
-    fig.subplots_adjust(left=0.02, right=0.92, top=0.94, bottom=0.09)
-    fig.savefig(out, dpi=170); plt.close(fig)
+    if axr is not None: plt.setp(axr.get_xticklabels(), visible=False)
+    plt.setp(ax.get_xticklabels(), visible=False)
+    panel(fig, tx, R, cycles, base, cur, rs)
+    fig.savefig(out, dpi=150); plt.close(fig)
     return lines
+
+SYM_C = {True: "#1a7f37", "mid": "#b7791f", False: "#c62828", None: "#777"}
+SYM = {True: "○", "mid": "△", False: "×", None: "–"}  # ✕는 나눔고딕에 없어 ×를 쓴다
+
+
+def verdict(R, cycles, base):
+    """차트 판정(시장·섹터·펀더멘털 제외): 통과(돌파) / 관심(조건부) / 보유 관리 / 제외"""
+    cb = base["current"]; st = cb["status"]
+    if cycles and cycles[-1]["active"]: return "보유 관리", f"B 이후 사이클 진행 중 → 매도 신호부터 점검"
+    if st.startswith("무효"): return "제외", "베이스 무효(깊이 50% 초과 등)"
+    if st.startswith("돌파(추격"): return "제외", f"추격 금지(피벗 {cb['dist_pct']:+.1f}%) → 다음 베이스 대기"
+    if st.startswith("돌파 후 피벗 아래"): return "제외", "돌파 실패 징후(피벗 아래 재진입)"
+    if st.startswith("신고가 진행"): return "제외", "베이스 없음(신고가 진행) → 다음 베이스 대기"
+    if st == "돌파(매수 범위)":
+        ev = [e for e in base["events"] if e["date"] == cb.get("breakout")]
+        if ev and ev[-1]["buy"]: return "통과(돌파)", "유효 베이스 돌파 + 거래량 1.4배 + 매수 범위 내"
+        return "관심(조건부)", "돌파했지만 거래량 미달 또는 베이스 기간 미달"
+    bs = cb.get("base") or {}; flaws = []
+    if bs and not bs.get("depth_ok") and not bs["type"].startswith("형성"): flaws.append(f"깊이 {bs['depth_pct']:.0f}% 기준 밖")
+    if bs and bs.get("stage", 1) >= 3: flaws.append(f"{bs['stage']}단계")
+    nm = sum(1 for k, v in (cb.get("minus") or []) if v and (bs.get("type") == "컵위드핸들" or "핸들" not in k))
+    if nm >= 3: flaws.append(f"감점 {nm}개")
+    tail = (" · " + ", ".join(flaws)) if flaws else ""
+    if "기간 미달" in st: return "관심(조건부)", f"{st} → 베이스 완성 대기" + tail
+    if st == "피벗 대기": return "관심(조건부)", f"피벗 {cb['dist_pct']:+.1f}% → 종가 돌파+거래량 1.4배 대기" + tail
+    return "관심(조건부)", f"{st} → 피벗 -5% 이내까지 대기" + tail
+
+
+def panel(fig, tx, R, cycles, base, cur, rs):
+    cb = base["current"]; bs = cb.get("base") or {}; pv = cb.get("pivot")
+    vd = verdict(R, cycles, base)
+    col = {"통과(돌파)": "#1a7f37", "관심(조건부)": "#b7791f", "제외": "#c62828", "보유 관리": "#0d47a1"}[vd[0]]
+    pos = tx.get_position()
+    fig.text(pos.x0, 0.94, f"차트 판정: {vd[0]}", fontsize=14, fontweight="bold", color=col)
+    fig.text(pos.x0, 0.915, vd[1][:72], fontsize=8.2, color="#444")
+    cwh = bs.get("type") == "컵위드핸들"
+    must, minus = cb.get("must") or [], cb.get("minus") or []
+    if not cwh: minus = [m for m in minus if "핸들" not in m[0]]
+    rows = 9 + (len(must) if cwh else 1) + len(minus) + 4 + 6 + 5
+    dy = min(0.0245, 0.985 / rows); y = 0.995
+    fs = 8.3 if dy >= 0.0235 else 7.8
+    def line(v, txt, val="", size=None):
+        nonlocal y
+        size = size or fs
+        tx.text(0.0, y, SYM[v] if v in SYM else v, fontsize=size + 0.5, color=SYM_C.get(v, "#333"), transform=tx.transAxes, va="top", fontweight="bold")
+        tx.text(0.06, y, txt, fontsize=size, transform=tx.transAxes, va="top")
+        if val: tx.text(1.0, y, val, fontsize=size - 0.4, transform=tx.transAxes, va="top", ha="right", color="#555")
+        y -= dy
+    def head(t):
+        nonlocal y
+        y -= dy * 0.25
+        tx.text(0.0, y, t, fontsize=9.5, fontweight="bold", transform=tx.transAxes, va="top", color="#0d47a1")
+        tx.plot([0, 1], [y - dy * 0.85, y - dy * 0.85], color="#0d47a1", linewidth=0.6, transform=tx.transAxes)
+        y -= dy * 1.15
+    # ① 베이스
+    head(f"① 베이스 — 상태: {cb['status']}")
+    if bs:
+        flat = bs["type"] == "평평한 베이스"
+        line(not bs["type"].startswith(("무효", "형성")), "유형", bs["type"])
+        line(True if bs["stage"] <= 2 else False, "베이스 단계", f"{bs['stage']}단계 (1~2 우선, 3↑ 감점)")
+        line(bs["depth_ok"] if bs["depth_pct"] <= 50 else False, "깊이", f"{bs['depth_pct']:.0f}% (기준 {'≤15%' if flat else '12~33%'}, >50% 무효)")
+        line(bs["min_weeks_ok"], "기간", f"{bs['weeks']}주 (기준 {'5' if flat else '7'}주↑)")
+        line(None if bs["prior_up_pct"] is None else bs["prior_up_pct"] >= 30, "베이스 전 상승", "확인 불가" if bs["prior_up_pct"] is None else f"{bs['prior_up_pct']:+.0f}% (기준 +30%↑)")
+        line(bs["dryup"], "우측 거래량 마름", f"최근 3주 {bs['vol_last3_ratio']}배 (기준 <0.7배)")
+        line(bs["u_shape"], "U자 바닥", "저점 +5% 안 2주↑")
+        line("·", "피벗", f"{fmt(pv, cur)} ({cb.get('pivot_src', '-')}) · 현재 {cb['dist_pct']:+.1f}%")
+    else:
+        line(None, "베이스 없음", cb["status"])
+    # ② 컵위드핸들 체크리스트
+    if bs and cwh:
+        head(f"② 컵위드핸들 필수 10 — ○ {sum(1 for _, v in must if v)}/10")
+        for k, v in must: line(v, k)
+    elif bs:
+        head("② 컵위드핸들 필수 10")
+        line(None, f"해당 없음(유형: {bs['type']})")
+    if bs:
+        n_m = sum(1 for _, v in minus if v)
+        head(f"③ 감점 — {n_m}개 (3개↑ 최대 관심)")
+        for k, v in minus: line(False if v else ("·" if v is not None else None), k, "" if v is not None else "확인 불가", size=fs - 0.3)
+    # ④ RS
+    head("④ 상대강도(RS)")
+    if rs and rs.get("ok"):
+        p = rs.get("percentile")
+        line(None if p is None else (True if p >= 80 else "mid" if p >= 70 else False), "RS 백분위", "확인 불가" if p is None else f"{p} (기준 80↑)")
+        line(rs["rel"] >= 0, "가중 RS 지수 대비", f"{rs['rel']:+.1f}%p")
+        line(rs["rs_new_high_4w"], "RS선 신고가(최근 4주)", f"52주 최고 대비 {rs['rs_line_pct_of_high']:+.1f}%")
+    else:
+        line(None, "RS 확인 불가", (rs or {}).get("why", "지수 주봉(--index) 없음"))
+    # ⑤ 가격 계획
+    act = cycles[-1] if cycles and cycles[-1]["active"] else None
+    ref = act["buy"] if act else pv
+    head("⑤ 가격 계획" + (" (보유 중: 매수가 기준)" if act else "" if ref and R[-1]["close"] <= ref * 1.05 else " (매수 범위 밖 → 참고값)"))
+    if ref:
+        for a, b in ((("매수가" if act else "피벗") + " / 현재 거리", f"{fmt(ref, cur)} / {(R[-1]['close']/ref-1)*100:+.1f}%"),
+                     ("매수 범위 상단(+5%)", fmt(ref * 1.05, cur)),
+                     ("돌파 거래량", "10주 평균 1.4배↑(일봉 50일 +40%)"),
+                     ("손절 -7% / -8%", f"{fmt(ref*0.93, cur)} / {fmt(ref*0.92, cur)}"),
+                     ("1차 익절 +20~25%", f"{fmt(ref*1.2, cur)}~{fmt(ref*1.25, cur)}"),
+                     ("8주 보유 규칙", "돌파 후 3주 내 +20%면 8주 보유")):
+            line("·", a, b)
+    else:
+        line(None, "피벗 없음", cb["status"])
+    fails = base.get("intraweek_fails", 0)
+    line("·", "장중만 피벗 돌파·종가 실패", f"{fails}회(B에서 제외 → 복기 낙관적)", size=fs - 0.3)
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -314,10 +423,14 @@ def main():
     if len(R) < 40: sys.exit("주봉이 40주 미만입니다. 약 2년(104주)을 넣으세요.")
     ic = {r["date"]: r["close"] for r in load(a.index)} if a.index else None
     ma10, ma40, cyc, base, skipped = analyze(R, idx_close=ic)
-    lines = draw(R, ma10, cyc, a.name, a.ticker, a.cur, a.out, show=a.show, base=base, skipped=skipped, idx_close=ic)
+    rs = None
     if a.index:
         uni = oneil_rs.load_universe(a.universe) if a.universe else None
-        lines.append(oneil_rs.summary(oneil_rs.compute(R, load(a.index), uni)))
+        rs = oneil_rs.compute(R, load(a.index), uni)
+    lines = draw(R, ma10, cyc, a.name, a.ticker, a.cur, a.out, show=a.show, base=base, skipped=skipped, idx_close=ic, rs=rs)
+    lines.append("차트 판정: " + " — ".join(verdict(R, cyc, base)))
+    if rs:
+        lines.append(oneil_rs.summary(rs))
     else:
         lines.append("RS: --index(지수 주봉)가 없어 RS선·가중 RS 확인 불가")
     print("\n".join(lines) if lines else "표시 구간에 B 신호 없음")
