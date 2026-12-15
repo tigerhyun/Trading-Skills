@@ -107,7 +107,7 @@ def fmt(v, cur):
     if cur == "$": return (r"\$" if "text.parse_math" not in plt.rcParams else "$") + f"{v:,.2f}"
     return f"{v:,.0f}{cur}"
 
-def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, skipped=(), idx_close=None, rs=None):
+def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, skipped=(), idx_close=None, rs=None, wp=None, ac=None):
     RP = 14 if cur == "$" else 18                 # 오른쪽 계획선 라벨 여백(주 단위)
     n0 = max(0, len(R) - show)
     for cy in cycles:  # 표시 구간 안에서 끝나는(또는 진행 중인) 사이클은 B부터 보이게 앞당김
@@ -128,17 +128,46 @@ def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, s
         lo, hi = sorted((r["open"], r["close"]))
         ax.add_patch(plt.Rectangle((j - 0.33, lo), 0.66, max(hi - lo, (r["high"] - r["low"]) * 0.03 + 1e-9), color=col, linewidth=0))
         av.bar(j, r["volume"], color=col, width=0.66, alpha=0.75)
+    if wp and wp.get("days"):  # 진행 중인 주: 일봉을 합친 옅은 캔들(B 판정에는 쓰지 않음)
+        ds = wp["days"]; o_, c_ = ds[0].get("open", ds[0]["close"]), ds[-1]["close"]
+        h_, l_ = max(x["high"] for x in ds), min(x.get("low", x["close"]) for x in ds)
+        col = up if c_ >= o_ else dn
+        ax.vlines(n, l_, h_, color=col, linewidth=0.9, alpha=0.5)
+        lo, hi = sorted((o_, c_))
+        ax.add_patch(plt.Rectangle((n - 0.33, lo), 0.66, max(hi - lo, (h_ - l_) * 0.03 + 1e-9), fill=False, ec=col, linewidth=1.1, linestyle="--"))
+        av.bar(n, sum(x["vol"] for x in ds), color=col, width=0.66, alpha=0.3)
+        ax.text(n, h_, f" 진행 주\n {ds[-1]['date'][5:]}까지", fontsize=6.8, color="#555", va="bottom", ha="center")
+        if wp.get("pivot"):
+            ax.hlines(wp["pivot"], n - 6, n + 1.5, color="#6a1b9a", linewidth=1.1, linestyles="--")
+            ax.text(n + 1.8, wp["pivot"], f"베이스 피벗 {fmt(wp['pivot'], cur)}", fontsize=7.3, color="#6a1b9a", va="center")
     xs = [j for j in range(n) if ma10[n0 + j] is not None]
     ax.plot(xs, [ma10[n0 + j] for j in xs], color="#f39c12", linewidth=1.8)
     if idx_close:  # RS선(종목/지수): 가격 패널 하단 20% 띠에 정규화해서 그림, 52주 최고치는 점
         rl = [(j, V[j]["close"] / idx_close[V[j]["date"]]) for j in range(n) if V[j]["date"] in idx_close]
         if len(rl) > 5:
+            b0 = rl[0][1]
+            rl = [(j, v / b0 * 100) for j, v in rl]   # 표시 시작 주 = 100으로 지수화(종목/지수 비율)
             vals = [v for _, v in rl]
             axr.plot([j for j, _ in rl], vals, color="#455a64", linewidth=1.1)
-            jmax = max(rl, key=lambda x: x[1]); axr.plot([jmax[0]], [jmax[1]], marker="o", ms=3.5, color="#455a64")
-            axr.text(rl[-1][0] + 0.8, rl[-1][1], "RS선(종목/지수)", fontsize=7, color="#455a64", va="center")
-        axr.set_yticks([])
-        for sp in ("top", "left", "right"): axr.spines[sp].set_visible(False)
+            axr.axhline(100, color="#999", linewidth=0.6, linestyle=":")
+            # 52주 최고치(최근 52주 구간)
+            r52 = rl[-52:]; jmax = max(r52, key=lambda x: x[1])
+            axr.plot([jmax[0]], [jmax[1]], marker="o", ms=3.5, color="#1a7f37")
+            axr.text(jmax[0], jmax[1], f"52주 최고 {jmax[1]:.1f}", fontsize=6.8, color="#1a7f37", va="bottom", ha="center")
+            cur_v = rl[-1][1]
+            axr.plot([rl[-1][0]], [cur_v], marker="o", ms=3.5, color="#455a64")
+            axr.text(rl[-1][0] + 0.8, cur_v, f"현재 {cur_v:.1f} (52주 최고 대비 {(cur_v / jmax[1] - 1) * 100:+.1f}%)", fontsize=7.2, color="#455a64", va="center")
+            lo_v, hi_v = min(vals), max(vals); pad_v = (hi_v - lo_v) * 0.18 or 1
+            axr.set_ylim(lo_v - pad_v, hi_v + pad_v * 1.4)
+            if rs and rs.get("ok"):
+                pct = rs.get("percentile")
+                axr.text(0.005, 0.97, f"RS선 = 종목/지수, {V[rl[0][0]]['date'][2:7].replace('-', '.')} = 100 · 가중 RS {rs['score']:+.1f}% vs 지수 {rs['index_score']:+.1f}% → {rs['rel']:+.1f}%p · "
+                         + (f"RS 백분위 {pct}" if pct is not None else "RS 백분위 확인 불가"),
+                         transform=axr.transAxes, fontsize=7.2, color="#263238", va="top", fontweight="bold")
+        axr.yaxis.tick_right(); axr.tick_params(axis="y", labelsize=7, length=2)
+        axr.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(4))
+        axr.grid(axis="y", alpha=0.15)
+        for sp in ("top", "left"): axr.spines[sp].set_visible(False)
     lo_all = min(r["low"] for r in V); hi_all = max(r["high"] for r in V)
     last = R[-1]; act = cycles[-1] if cycles and cycles[-1]["active"] else None
     plan_hi = None
@@ -301,12 +330,93 @@ def draw(R, ma10, cycles, name, ticker, cur, out, show=66, look=52, base=None, s
              f"S2=10주선 대량 이탈 또는 2주 연속 이탈(8주 보유 중 제외) · ▼=피벗 아래 재진입 경고 · SC=클라이맥스(B 8주 후, 돌파 이후 최대 주간 상승·최대 거래량·3주 +25% 조건) · 데이터 마지막 주 {R[-1]['date']}", fontsize=6.8, color="#555", linespacing=1.4)
     if axr is not None: plt.setp(axr.get_xticklabels(), visible=False)
     plt.setp(ax.get_xticklabels(), visible=False)
-    panel(fig, tx, R, cycles, base, cur, rs)
+    panel(fig, tx, R, cycles, base, cur, rs, wp)
+    if ac:
+        acol = {"매수 가능": "#1a7f37", "대기": "#1565c0", "대기(돌파 중)": "#1a7f37", "보유 관리": "#0d47a1"}.get(ac[0], "#c62828")
+        import textwrap
+        fig.text(0.015, 0.972, f"행동(신규 매수 관점): {ac[0]}", fontsize=12.5, fontweight="bold", color=acol)
+        for q, ln in enumerate(textwrap.wrap(ac[1], 92)[:2]):
+            fig.text(0.015, 0.952 - q * 0.017, ln, fontsize=8.4, color=acol)
     fig.savefig(out, dpi=150); plt.close(fig)
     return lines
 
 SYM_C = {True: "#1a7f37", "mid": "#b7791f", False: "#c62828", None: "#777"}
 SYM = {True: "○", "mid": "△", False: "×", None: "–"}  # ✕는 나눔고딕에 없어 ×를 쓴다
+
+
+def load_daily(path):
+    rows = []
+    for x in csv.DictReader(open(path, encoding="utf-8-sig")):
+        try:
+            rows.append({"date": x["date"][:10], **{k: float(str(x[k]).replace(",", "")) for k in ("open", "high", "low", "close", "volume")}})
+        except (KeyError, ValueError):
+            continue
+    rows.sort(key=lambda r: r["date"])
+    return rows
+
+
+def week_progress(R, base, cycles, D):
+    """주봉 R(완결 주까지)의 베이스를 기준으로, 일봉 D에서 그 다음 주(진행 중인 주)의 돌파 진행 상황을 판정.
+    주봉 B는 금요일 종가로 확정되므로, 진행 중에는 '종가 돌파 여부·일봉 거래량·주간 거래량 페이스'만 보여준다."""
+    import datetime as _dt
+    if not D: return None
+    wk0 = _dt.date.fromisoformat(R[-1]["date"]); nxt = (wk0 + _dt.timedelta(days=7)).isoformat()
+    W = [d for d in D if d["date"] >= nxt]
+    if not W: return None
+    cb = base["current"]; pv = cb.get("pivot")
+    if not pv: return {"days": W, "pivot": None, "result": f"피벗 없음({cb['status']})"}
+    i0 = next(k for k, d in enumerate(D) if d["date"] >= nxt)
+    def v50(k):
+        seg = D[max(0, k - 50):k]; return sum(x["volume"] for x in seg) / len(seg) if seg else 0
+    days = []
+    for k in range(i0, len(D)):
+        d = D[k]; a = v50(k)
+        days.append({"date": d["date"], "open": d["open"], "low": d["low"], "close": d["close"], "high": d["high"], "vol": d["volume"], "volx": d["volume"] / a if a else 0})
+    wvol = sum(x["vol"] for x in days); wavg = sum(x["volume"] for x in R[-10:]) / min(10, len(R))
+    need = wavg * 1.4; last = days[-1]; hi = max(x["high"] for x in days)
+    bs = cb.get("base") or {}
+    wk_after = (bs.get("weeks") or 0) + 1
+    flat = bs.get("type") == "평평한 베이스" or (bs.get("depth_pct") or 99) <= 15
+    min_w = 5 if flat else 7
+    first = next((x for x in days if x["close"] > pv), None)
+    out = {"days": days, "pivot": pv, "wvol": wvol, "need_wvol": need, "n": len(days), "high": hi, "close": last["close"],
+           "dist": (last["close"] / pv - 1) * 100, "first": first, "weeks_if": wk_after, "min_weeks": min_w,
+           "weeks_ok": wk_after >= min_w, "base_status": cb["status"]}
+    if last["close"] > pv * 1.05: out["result"] = "추격 구간(피벗 +5% 초과)"
+    elif last["close"] > pv: out["result"] = "종가 돌파 중(금요일 종가로 확정)"
+    elif hi > pv: out["result"] = "장중 돌파 실패(종가 피벗 아래)"
+    else: out["result"] = f"피벗 미도달({out['dist']:+.1f}%)"
+    return out
+
+
+def action(R, cycles, base, wp, cur):
+    """맨 위 행동 한 줄: (라벨, 설명). 신규 매수 관점."""
+    vd = verdict(R, cycles, base); cb = base["current"]
+    act = cycles[-1] if cycles and cycles[-1]["active"] else None
+    px = wp["close"] if wp else R[-1]["close"]
+    pre = ""
+    if act:
+        d = (px / act["buy"] - 1) * 100
+        pre = f"직전 B {fmt(act['buy'], cur)} 대비 {d:+.1f}%" + (" → 신규 추격 금지. " if d > 5 else ". ")
+    if wp and wp.get("pivot"):
+        pv = wp["pivot"]; need = f"{wp['need_wvol']:,.0f}"
+        cond = f"이번 주 종가 > 피벗 {fmt(pv, cur)} + 주간 거래량 ≥{need}(현재 {wp['wvol']:,.0f}, {wp['n']}일)"
+        wk = "" if wp["weeks_ok"] else f" · 베이스 {wp['weeks_if']}주(기준 {wp['min_weeks']}주) 미달이라 돌파해도 B 아님"
+        if wp["result"].startswith("추격"):
+            if act and abs(pv - act["buy"]) < 1e-9: return "추격 금지", pre.rstrip(". ") + " → 다음 베이스 대기"
+            return "추격 금지", pre + f"베이스 피벗 {fmt(pv, cur)} 대비 {wp['dist']:+.1f}%"
+        if wp["result"].startswith("종가 돌파"):
+            return ("대기(돌파 중)" if wp["weeks_ok"] else "B 아님"), pre + "종가 돌파 중 → " + cond + wk
+        if wp["result"].startswith("장중"):
+            return "대기", pre + f"장중 {fmt(wp['high'], cur)} 돌파 후 종가 {fmt(wp['close'], cur)} 실패 → " + cond + wk
+        return "대기", pre + cond + wk
+    if vd[0] == "통과(돌파)": return "매수 가능", f"피벗 {fmt(cb['pivot'], cur)} ~ 상단 {fmt(cb['pivot'] * 1.05, cur)}, 손절 -7~8%"
+    if vd[0] == "제외": return ("추격 금지" if "추격" in vd[1] else "관망"), pre + vd[1]
+    if act:
+        d = (px / act["buy"] - 1) * 100
+        return ("추격 금지" if d > 5 else "보유 관리"), pre + "보유자는 매도 신호부터 점검"
+    pv = cb.get("pivot")
+    return "대기", (f"주봉 종가 > 피벗 {fmt(pv, cur)} + 주간 거래량 10주 평균 1.4배" if pv else vd[1])
 
 
 def verdict(R, cycles, base):
@@ -332,7 +442,7 @@ def verdict(R, cycles, base):
     return "관심(조건부)", f"{st} → 피벗 -5% 이내까지 대기" + tail
 
 
-def panel(fig, tx, R, cycles, base, cur, rs):
+def panel(fig, tx, R, cycles, base, cur, rs, wp=None):
     cb = base["current"]; bs = cb.get("base") or {}; pv = cb.get("pivot")
     vd = verdict(R, cycles, base)
     col = {"통과(돌파)": "#1a7f37", "관심(조건부)": "#b7791f", "제외": "#c62828", "보유 관리": "#0d47a1"}[vd[0]]
@@ -342,7 +452,7 @@ def panel(fig, tx, R, cycles, base, cur, rs):
     cwh = bs.get("type") == "컵위드핸들"
     must, minus = cb.get("must") or [], cb.get("minus") or []
     if not cwh: minus = [m for m in minus if "핸들" not in m[0]]
-    rows = 9 + (len(must) if cwh else 1) + len(minus) + 4 + 6 + 5
+    rows = 9 + (len(must) if cwh else 1) + len(minus) + 4 + 6 + 5 + (5 + min(5, len(wp["days"])) if wp else 0)
     dy = min(0.0245, 0.985 / rows); y = 0.995
     fs = 8.3 if dy >= 0.0235 else 7.8
     def line(v, txt, val="", size=None):
@@ -358,6 +468,19 @@ def panel(fig, tx, R, cycles, base, cur, rs):
         tx.text(0.0, y, t, fontsize=9.5, fontweight="bold", transform=tx.transAxes, va="top", color="#0d47a1")
         tx.plot([0, 1], [y - dy * 0.85, y - dy * 0.85], color="#0d47a1", linewidth=0.6, transform=tx.transAxes)
         y -= dy * 1.15
+    # ★ 이번 주 진행(일봉)
+    if wp:
+        head(f"★ 이번 주 진행 — {wp['days'][0]['date'][5:]}~{wp['days'][-1]['date'][5:]} 일봉 ({R[-1]['date'][5:]}주까지 베이스 기준)")
+        if wp.get("pivot"):
+            pv = wp["pivot"]
+            line(wp["close"] > pv, f"종가 > 피벗 {fmt(pv, cur)}", f"{fmt(wp['close'], cur)} ({wp['dist']:+.1f}%) · 장중 고가 {fmt(wp['high'], cur)}")
+            for x in wp["days"][-5:]:
+                line("·", f"{x['date'][5:]} 종가 {fmt(x['close'], cur)} · 고가 {fmt(x['high'], cur)}", f"거래량 {x['vol']:,.0f} (50일 {x['volx']:.1f}배)", size=fs - 0.4)
+            line(wp["wvol"] >= wp["need_wvol"], "주간 거래량 ≥ 10주 평균×1.4", f"{wp['wvol']:,.0f} / {wp['need_wvol']:,.0f} ({wp['n']}일 경과)")
+            line(wp["weeks_ok"], "이번 주 포함 베이스 기간", f"{wp['weeks_if']}주 (기준 {wp['min_weeks']}주↑)")
+            line(None if not wp["result"].startswith(("종가", "추격")) else True if wp["result"].startswith("종가") else False, "진행 판정", wp["result"])
+        else:
+            line(None, wp["result"])
     # ① 베이스
     head(f"① 베이스 — 상태: {cb['status']}")
     if bs:
@@ -417,6 +540,7 @@ def main():
     ap.add_argument("--show", type=int, default=66, help="표시할 주 수")
     ap.add_argument("--index", help="같은 기간 지수 주봉 CSV(RS선 판정용, 선택)")
     ap.add_argument("--universe", help="build_rs_universe.py로 만든 RS 유니버스 CSV(RS 백분위, 선택)")
+    ap.add_argument("--daily", help="일봉 CSV(선택): 주봉 마지막 완결 주 다음의 진행 중인 주를 일봉으로 판정")
     a = ap.parse_args()
     setup_font()
     R = load(a.csv)
@@ -427,8 +551,19 @@ def main():
     if a.index:
         uni = oneil_rs.load_universe(a.universe) if a.universe else None
         rs = oneil_rs.compute(R, load(a.index), uni)
-    lines = draw(R, ma10, cyc, a.name, a.ticker, a.cur, a.out, show=a.show, base=base, skipped=skipped, idx_close=ic, rs=rs)
+    wp = week_progress(R, base, cyc, load_daily(a.daily)) if a.daily else None
+    ac = action(R, cyc, base, wp, a.cur)
+    lines = draw(R, ma10, cyc, a.name, a.ticker, a.cur, a.out, show=a.show, base=base, skipped=skipped, idx_close=ic, rs=rs, wp=wp, ac=ac)
     lines.append("차트 판정: " + " — ".join(verdict(R, cyc, base)))
+    lines.append("행동(신규 매수 관점): " + " — ".join(ac))
+    if wp:
+        if wp.get("pivot"):
+            lines.append(f"이번 주 진행({wp['days'][0]['date']}~{wp['days'][-1]['date']}, {wp['n']}일): 종가 {wp['close']:,.0f} vs 피벗 {wp['pivot']:,.0f} ({wp['dist']:+.1f}%), 장중 고가 {wp['high']:,.0f}, "
+                         f"주간 거래량 {wp['wvol']:,.0f} / 필요 {wp['need_wvol']:,.0f}, 이번 주 포함 베이스 {wp['weeks_if']}주(기준 {wp['min_weeks']}주) → {wp['result']}")
+            for x in wp["days"]:
+                lines.append(f"  {x['date']} 종가 {x['close']:,.0f} 고가 {x['high']:,.0f} 거래량 {x['vol']:,.0f} (50일 평균 {x['volx']:.1f}배)")
+        else:
+            lines.append("이번 주 진행: " + wp["result"])
     if rs:
         lines.append(oneil_rs.summary(rs))
     else:
