@@ -86,7 +86,9 @@ def draw(R, res, name, ticker, cur, out, show=250, I=None):
 
     ymin = min(r["low"] for r in V); ymax = max(r["high"] for r in V)
     plan = res.get("plan")
-    show_plan = bool(plan) and res["vcp"].get("status") in ("피벗 대기", "돌파(매수 범위)")  # 피벗 -5%~+5%일 때만 계획선
+    td = res.get("today")
+    show_plan = bool(plan) and (res["vcp"].get("status") in ("피벗 대기", "돌파(매수 범위)")
+                                or (td is not None and -5 <= plan["dist"] <= 5))  # 피벗 -5%~+5%일 때만 계획선
     if not show_plan: plan = None
     if plan: ymax = max(ymax, plan["t1"])
     if plan: ymin = min(ymin, plan["stop"])
@@ -126,7 +128,7 @@ def draw(R, res, name, ticker, cur, out, show=250, I=None):
     # 과거 사이클
     for cy in res.get("cycles", []):
         if cy["b"] < n0: continue
-        vcp_marks(cy["contr"], "#888", 0.8)
+        if not (td and cy["left_i"] == res["vcp"].get("left_i")): vcp_marks(cy["contr"], "#888", 0.8)
         b = X(cy["b"]); ax.annotate(f"B {fmt(cy['buy'], cur)}" + (" ※추격" if cy["chase"] else ""), (b, R[cy["b"]]["low"]),
                                     xytext=(b, R[cy["b"]]["low"] - pad * 1.2), ha="center", fontsize=8, color="#6a1b9a", fontweight="bold",
                                     arrowprops=dict(arrowstyle="-|>", color="#6a1b9a", lw=1))
@@ -142,14 +144,15 @@ def draw(R, res, name, ticker, cur, out, show=250, I=None):
 
     # 현재 베이스
     v = res["vcp"]
-    if v.get("contr") and not (res.get("cycles") and res["cycles"][-1]["active"] and res["cycles"][-1]["b"] > v["left_i"]):
-        vcp_marks(v["contr"], "#ef6c00", detail=True)
+    if v.get("contr") and (td or not (res.get("cycles") and res["cycles"][-1]["active"] and res["cycles"][-1]["b"] > v["left_i"])):
+        vcp_marks(v["contr"], "#ef6c00", detail=True, t_end=v.get("t") if td else None)
         li = v["left_i"]
         if li >= n0:  # 베이스 전체 기간 괄호
             yb = v["left_hi"] * 1.025
-            ax.annotate("", xy=(X(li), yb), xytext=(n - 1, yb), arrowprops=dict(arrowstyle="|-|,widthA=0.4,widthB=0.4", color="#ef6c00", lw=1))
-            dd = " → ".join(f"{x['depth']:.0f}" for x in v["contr"])
-            ax.text((X(li) + n - 1) / 2, yb, f"VCP 베이스 {(n - 1 - X(li)) / 5:.0f}주({n - 1 - X(li)}일) · 수축 {len(v['contr'])}회 {dd}%",
+            xb = X(v["t"]) if td else n - 1  # 오늘 판정 시 베이스는 전날까지
+            ax.annotate("", xy=(X(li), yb), xytext=(xb, yb), arrowprops=dict(arrowstyle="|-|,widthA=0.4,widthB=0.4", color="#ef6c00", lw=1))
+            dd = " → ".join(f"{x['depth']:.1f}" for x in v["contr"])
+            ax.text((X(li) + xb) / 2, yb, f"VCP 베이스 {(xb - X(li)) / 5:.0f}주({xb - X(li)}일) · 수축 {len(v['contr'])}회 {dd}%",
                     fontsize=8, color="#ef6c00", ha="center", va="bottom", fontweight="bold")
         L = v["contr"][-1]
         if not plan and L["lo_i"] >= n0:  # 손절 기준선(마지막 수축 저점)
@@ -178,6 +181,19 @@ def draw(R, res, name, ticker, cur, out, show=250, I=None):
             ys_used.append(yy)
             ax.text(xe + 0.5, yy, lab, fontsize=7.5, color=col, va="center")
     ax.set_xlim(-1, n - 1 + RP + max(40, n // 5))
+
+    # 오늘(돌파 시도일) 표시
+    if td:
+        for i_, lab_ in ((td["i"], "첫 돌파" if td["first_date"] != td["date"] else "오늘"),) + (((len(R) - 1, "오늘"),) if td["first_date"] != td["date"] else ()):
+            if i_ < n0: continue
+            ok_ = td.get("b") if lab_ != "오늘" or td["first_date"] == td["date"] else None
+            col_ = "#1a7f37" if ok_ else "#c62828"
+            far_ = lab_ == "오늘" and td["first_date"] != td["date"]
+            ax.annotate(lab_ + (" B" if ok_ else ""), (X(i_), R[i_]["high"]),
+                        xytext=(X(i_) + (4 if far_ else -6), R[i_]["high"] + pad * (2.6 if far_ else 1.3)),
+                        ha="left" if far_ else "right", fontsize=8, color=col_, fontweight="bold", arrowprops=dict(arrowstyle="-|>", color=col_, lw=1))
+        av.text(X(td["i"]), R[td["i"]]["volume"], f" {td['volx'] if td['first_date'] == td['date'] else R[td['i']]['volume'] / (td['need_vol'] / 1.4):.1f}×",
+                fontsize=7.5, color="#c62828", va="bottom", fontweight="bold")
 
     # RS선
     if axr is not None:
@@ -215,11 +231,16 @@ def draw(R, res, name, ticker, cur, out, show=250, I=None):
              (f" · 2단계 베이스 {res['base_no']}번째(근사)" if res.get("base_no") else "") + (" · 주봉 모드" if res["weekly"] else ""),
              fontsize=10, color="#444")
     fig.text(0.715, 0.94, f"차트 판정: {vd[0]}", fontsize=14, fontweight="bold", color=col, ha="left")
-    fig.text(0.715, 0.915, vd[1].replace("✕", "×")[:58], fontsize=8.5, color="#444", ha="left")
+    fig.text(0.715, 0.915, vd[1].replace("✕", "×")[:62], fontsize=8.5, color="#444", ha="left")
+    ac = res.get("action")
+    if ac:
+        acol = {"매수 가능": "#1a7f37", "대기": "#1565c0", "B 아님": "#c62828", "추격 금지": "#c62828", "제외": "#c62828", "경고": "#c62828"}.get(ac[0], "#b7791f")
+        fig.text(0.38, 0.955, f"행동: {ac[0]}", fontsize=13, fontweight="bold", color=acol, ha="left")
+        fig.text(0.38, 0.928, ac[1].replace("✕", "×")[:70], fontsize=8.8, color=acol, ha="left")
 
     # 오른쪽 체크리스트
     nC = len(v.get("contr", [])) if v.get("must") else 0
-    rows = 8 + 2 + max(1, len(v.get("must", []))) + (nC + 1 if nC else 0) + len(v.get("minus", [])) + 7 + 6 + 6
+    rows = 8 + 2 + max(1, len(v.get("must", []))) + (nC + 1 if nC else 0) + len(v.get("minus", [])) + 7 + 6 + 6 + (6 if td else 0)
     y = 0.985; dy = min(0.0245, 0.975 / rows)
     def line(sym, txt, val="", s_col="#333", bold=False, size=8.3):
         nonlocal y
@@ -235,6 +256,20 @@ def draw(R, res, name, ticker, cur, out, show=250, I=None):
         tx.plot([0, 1], [y - dy * 0.86, y - dy * 0.86], color="#0d47a1", linewidth=0.6, transform=tx.transAxes)
         y -= dy * 1.15
     tt = res["tt"]
+    if td:
+        same = td["first_date"] == td["date"]
+        head(f"★ 오늘 판정 — 기준 베이스 {v.get('base_asof', '')} 종가까지")
+        line("○" if td["close"] > td["pivot"] else "×", f"종가 > 피벗 {fmt(td['pivot'], cur)}", f"{fmt(td['close'], cur)} ({td['dist']:+.1f}%)",
+             SYM_C["ok" if td["close"] > td["pivot"] else "ng"])
+        if same:
+            vok = td["volx"] >= 1.4
+            line("○" if vok else "×", "돌파 거래량 50일 평균×1.4", f"{td['volx']:.1f}배 ({td['vol']:,.0f}주)", SYM_C["ok" if vok else "ng"])
+        else:
+            line("·", f"첫 돌파 {td['first_date']}", td["first_result"].replace("✕", "×")[:34])
+        mf = td["must_fail"]
+        line("○" if not mf else "×", "VCP 필수(전날까지 베이스)", "충족" if not mf else ("× " + ", ".join(mf))[:34], SYM_C["ok" if not mf else "ng"])
+        line("○" if td["tt_ok"] else "×", "트렌드 템플릿 1~7", "충족" if td["tt_ok"] else "✕", SYM_C["ok" if td["tt_ok"] else "ng"])
+        line("○" if td.get("b") else "×", "결과", ("B(매수)" if td.get("b") else "B 아님")[:34], SYM_C["ok" if td.get("b") else "ng"], bold=True)
     head(f"① 트렌드 템플릿 (필수 8) — ○ {sum(1 for x in tt if x[4]=='ok')}/8")
     for x in tt:
         line(SYM[x[4]], f"{x[0]}. {x[1]}", x[3][:26], SYM_C[x[4]])
@@ -243,14 +278,14 @@ def draw(R, res, name, ticker, cur, out, show=250, I=None):
     line("○" if st[0] == 2 else "×", f"{st[0]}단계", (st[1] or "")[:34], SYM_C["ok" if st[0] == 2 else "ng"])
     if res.get("base_no"):
         line("○" if res["base_no"] <= 2 else "△", f"2단계 베이스 {res['base_no']}번째(근사)", "1~2 우선, 3↑ 감점", SYM_C["ok" if res["base_no"] <= 2 else "mid"])
-    head(f"③ VCP 필수 — 상태: {v.get('status', '')}")
+    head(f"③ VCP 필수 — " + (f"{v.get('base_asof')} 종가까지 베이스" if td else f"상태: {v.get('status', '')}"))
     if not v.get("must"):
         line("–", v.get("status", "확인 불가"), "", SYM_C["na"])
     for x in v.get("must", []):
         line("○" if x[3] else "×", x[0], f"{x[2]} (기준 {x[1]})"[:34], SYM_C["ok" if x[3] else "ng"])
     if nC:
         head("③-1 수축 상세 (폭 · 하락일/구간일 · 거래량 배수)")
-        for q, (c, k) in enumerate(zip(v["contr"], contr_stats(R, v["contr"], len(R) - 1)), 1):
+        for q, (c, k) in enumerate(zip(v["contr"], contr_stats(R, v["contr"], v.get("t") if td else len(R) - 1)), 1):
             line(f"T{q}", f"{fmt(c['hi'], cur)} → {fmt(c['lo'], cur)}",
                  f"-{c['depth']:.1f}% · {k['down']}/{k['span']}일 · " + (f"{k['volx']:.2f}×" if k["volx"] is not None else "–"), "#ef6c00", size=7.8)
         line("·", "베이스 전체", f"{v.get('weeks', 0):.0f}주 · 좌측 고점 {fmt(v['left_hi'], cur)} ({R[v['left_i']]['date']})", size=7.8)

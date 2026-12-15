@@ -25,6 +25,7 @@ CFG = {
     "prior_up_pct": 30,            # ☆ 베이스 직전 6개월 저점 → 좌측 고점 상승률
     "prior_up_lookback": 126,
     "zigzag_pct": 3.0,             # ☆ 이 비율 미만의 되돌림은 수축으로 세지 않음
+    "contr_hi_pos": 0.5,           # ☆ 수축 시작 고점은 베이스 상단 절반 이상(좌측 고점·그때까지 최저가의 중간값). 아래 고점은 직전 수축에 흡수
     "n_contr": (2, 6),             # 수축 2~6회 (보통 2~4)
     "shrink_ratio": 1.0,           # 각 수축 깊이 < 직전 × 이 값 (필수)
     "half_ratio": 0.6,             # ☆ 가점: 직전의 약 절반(≤0.6배)
@@ -183,13 +184,24 @@ def contractions(R, a, b, cfg=CFG):
     for j in range(len(pts) - 1):
         if pts[j][1] != "H" or pts[j + 1][1] != "L": continue
         c = {"hi_i": pts[j][0], "hi": pts[j][2], "lo_i": pts[j + 1][0], "lo": pts[j + 1][2]}
-        # 더 높은 회복 고점이 나오면 그 아래 고점에서 시작한 수축들은 지운다(수축은 회복 고점에서 잰다)
-        while len(C) > 1 and c["hi"] >= C[-1]["hi"]:
-            C.pop()
-        C.append(c)
+        # 2026-12-15 사용자 결정: 오른쪽에서 고점이 높아지는 수축도 센다(예전: 더 높은 회복 고점이 나오면 아래 고점 수축 삭제).
+        # 단, 베이스 하단 절반에서 시작한 되돌림은 새 수축으로 세지 않고 직전 수축에 흡수한다(바닥권 등락 제외).
+        runmin = min(R[k]["low"] for k in range(a, c["hi_i"] + 1))
+        mid = runmin + (R[a]["high"] - runmin) * cfg["contr_hi_pos"]
+        if C and c["hi"] < mid:
+            if c["lo"] < C[-1]["lo"]: C[-1].update(lo=c["lo"], lo_i=c["lo_i"])
+        else:
+            C.append(c)
         # 저점이 직전 수축 저점을 깨면(언더컷) 직전 수축에 합친다: VCP는 저점이 높아지는 수축의 연속
         while len(C) > 1 and C[-1]["lo"] < C[-2]["lo"]:
             last = C.pop(); C[-1].update(lo=last["lo"], lo_i=last["lo_i"])
+    # 바깥 봉(같은 날 신저가와 더 높은 고가) 때문에 지그재그가 놓친 고점 보정:
+    # 수축 고점 = 직전 수축 저점(첫 수축은 좌측 고점) 다음 날부터 이 수축 저점 전날까지의 최고 고가
+    for j, c in enumerate(C):
+        s0 = a if j == 0 else C[j - 1]["lo_i"] + 1
+        if c["lo_i"] - 1 >= s0:
+            k = max(range(s0, c["lo_i"]), key=lambda x: (R[x]["high"], x))
+            if R[k]["high"] > c["hi"]: c.update(hi=R[k]["high"], hi_i=k)
     for c in C: c["depth"] = (c["hi"] - c["lo"]) / c["hi"] * 100
     # 마지막 저점 이후 아직 지그재그 기준만큼 못 내려간 진행 중 되돌림은 수축으로 세지 않는다
     return C
@@ -312,6 +324,76 @@ def backtest(R, M, cfg=CFG):
     return cycles, misses
 
 
+# ---------------- 오늘 판정(어제 베이스 기준) ----------------
+def anchor_base(R, t, M, cfg=CFG, look=10):
+    """오늘(또는 최근 며칠) 피벗을 넘본 경우, 그 직전까지의 베이스를 찾는다.
+    돌파일에는 장중 신고가가 좌측 고점을 새로 잡아 베이스가 사라지므로, 판정은 '어제 종가까지의 베이스' 기준으로 한다.
+    반환: (k, vcp(k)) — k = 기준 베이스의 마지막 날, k+1 = 피벗을 처음 넘본 날. 없으면 (None, None)"""
+    for k in range(t - 1, max(0, t - look) - 1, -1):
+        vk = vcp(R, k, M, cfg)
+        st = vk.get("status") or ""
+        if vk.get("pivot") and not st.startswith(("돌파", "무효", "신고가")) and R[k + 1]["high"] > vk["pivot"]:
+            return k, vk
+        if not st.startswith(("돌파", "신고가")): break
+    return None, None
+
+
+def judge_day(R, d, M, v, tt, cfg=CFG):
+    """d일 봉을 베이스 v(전날까지)의 피벗에 대해 판정"""
+    pv = v["pivot"]; c = R[d]["close"]
+    va = vol_avg(R, d, cfg["vol_avg_days"]) or 0
+    vx = R[d]["volume"] / va if va else 0
+    tt_ok = all(x[4] in ("ok", "na") for x in tt[:7])
+    must_fail = [x[0] for x in v.get("must", []) if not x[3]]
+    out = {"i": d, "date": R[d]["date"], "close": c, "high": R[d]["high"], "pivot": pv, "dist": (c / pv - 1) * 100,
+           "vol": R[d]["volume"], "volx": vx, "need_vol": va * cfg["bo_vol_x"], "must_fail": must_fail, "tt_ok": tt_ok, "b": False}
+    if c > pv * (1 + cfg["buy_range_pct"] / 100):
+        why = []
+        if must_fail: why.append("VCP 필수 ✕")
+        if vx < cfg["bo_vol_x"]: why.append("거래량 미달")
+        out["result"] = "돌파(추격 금지)" + (f" · 원래도 B 아님({', '.join(why)})" if why else "")
+    elif c > pv:
+        why = []
+        if must_fail: why.append("VCP 필수 ✕(" + ", ".join(must_fail) + ")")
+        if not tt_ok: why.append("트렌드 템플릿 1~7 ✕")
+        if vx < cfg["bo_vol_x"]: why.append(f"거래량 {vx:.1f}배 < {cfg['bo_vol_x']}배")
+        out["b"] = not why
+        out["result"] = "돌파(매수 범위) · B" if not why else "피벗 돌파 · B 아님: " + " / ".join(why)
+    else:
+        out["result"] = "장중 돌파 실패(종가 피벗 아래)"
+    return out
+
+
+def action(res, cfg=CFG):
+    """맨 위 행동 한 줄: (라벨, 설명)"""
+    vd = res["verdict"]; v = res["vcp"]; p = res.get("plan"); td = res.get("today")
+    if vd[0] == "제외" and not (td and "추격" in (v.get("status") or "")):
+        return "제외", vd[1]
+    f = _f
+    if td:
+        if v["status"].startswith("돌파(추격"):
+            return "추격 금지", f"피벗 {f(td['pivot'])} 대비 {td['dist']:+.1f}% > +{cfg['buy_range_pct']}% → 다음 베이스 대기"
+        if td.get("b") and v["status"].startswith("돌파(매수"):
+            return "매수 가능", f"상단 {f(p['buy_top'])}까지 · 손절 {f(p['stop'])}({p['stop_pct']:+.1f}%) · 1차 익절 {f(p['t1'])}"
+        if "B 아님" in v["status"]:
+            return "B 아님", v["status"].split("B 아님: ")[-1]
+        if v["status"].startswith("장중 돌파 실패"):
+            return "대기", f"장중 {f(td['high'])}까지 넘었으나 종가 {f(td['close'])} < 피벗 {f(td['pivot'])} → 종가 돌파 + 거래량 ≥{td['need_vol']:,.0f} 필요"
+        if v["status"].startswith("돌파 후 피벗 아래"):
+            return "경고", f"돌파 후 종가가 피벗 {f(td['pivot'])} 아래로 재진입"
+    st = v.get("status") or ""
+    if st.startswith("신고가"):
+        return "관망", "베이스 없음(신고가 진행) → 새 베이스·수축 형성 대기"
+    if st.startswith("무효"):
+        return "제외", st
+    if p and v.get("must"):
+        fails = [x[0] for x in v["must"] if not x[3]]
+        if fails:
+            return "관망", "VCP 필수 ✕(" + ", ".join(fails) + ") → 피벗을 넘어도 B 아님"
+        return "대기", f"종가 > 피벗 {f(p['pivot'])} + 거래량 ≥{p['bo_vol']:,.0f}주면 매수 · 상단 {f(p['buy_top'])} · 손절 {f(p['stop'])}"
+    return "관망", st
+
+
 # ---------------- 종합 ----------------
 def analyze(R, I=None, universe=None, ticker=None, cfg=CFG, weekly=False):
     closes = [r["close"] for r in R]
@@ -328,7 +410,24 @@ def analyze(R, I=None, universe=None, ticker=None, cfg=CFG, weekly=False):
         res["cycles"], res["misses"] = [], []
     else:
         res["base_no"], res["stage2_from"] = stage2_base_count(R, t, M, cfg) if st[0] == 2 else (None, None)
-        v = vcp(R, t, M, cfg); res["vcp"] = v
+        v = vcp(R, t, M, cfg)
+        k, vk = anchor_base(R, t, M, cfg)
+        if vk is not None:  # 피벗을 넘본 날: 어제(k) 종가까지의 베이스로 고정하고 오늘 봉을 판정
+            first = judge_day(R, k + 1, M, vk, trend_template(R, k + 1, M, rs_pct, cfg), cfg)
+            v = dict(vk); v["base_asof"] = R[k]["date"]  # v["t"] = k(베이스 마지막 날)
+            td = dict(first); td["first_date"] = first["date"]; td["first_result"] = first["result"]; td["first_volx"] = first["volx"]
+            if k + 1 == t:
+                v["status"] = first["result"]
+            else:
+                c = R[t]["close"]; pv = vk["pivot"]; n_after = t - (k + 1)
+                td.update(close=c, high=R[t]["high"], dist=(c / pv - 1) * 100, date=R[t]["date"],
+                          vol=R[t]["volume"], volx=R[t]["volume"] / (vol_avg(R, t, cfg["vol_avg_days"]) or 1))
+                if c > pv * (1 + cfg["buy_range_pct"] / 100): v["status"] = f"돌파(추격 금지) · 첫 돌파 {first['date']} 후 {n_after}일"
+                elif c > pv: v["status"] = (f"돌파(매수 범위) · 첫 돌파 {first['date']} 후 {n_after}일" if first["b"]
+                                            else f"피벗 위 {n_after}일째 · B 아님: 첫 돌파일 {first['result'].split(': ')[-1]}")
+                else: v["status"] = f"돌파 후 피벗 아래 재진입 · 첫 돌파 {first['date']}"
+            res["today"] = td
+        res["vcp"] = v
         res["cycles"], res["misses"] = backtest(R, M, cfg)
         if v.get("pivot"):
             pv = v["pivot"]; lo = v["contr"][-1]["lo"]
@@ -339,7 +438,9 @@ def analyze(R, I=None, universe=None, ticker=None, cfg=CFG, weekly=False):
                            "t1": pv + cfg["t1_r"] * R1, "t1_pct": cfg["t1_r"] * R1 / pv * 100,
                            "dist": (R[t]["close"] / pv - 1) * 100,
                            "bo_vol": (vol_avg(R, t + 1, cfg["vol_avg_days"]) or 0) * cfg["bo_vol_x"]}
+            if res.get("today"): res["plan"]["bo_vol"] = res["today"]["need_vol"]
     res["verdict"] = verdict(res, cfg)
+    res["action"] = action(res, cfg)
     return res
 
 
@@ -351,6 +452,8 @@ def verdict(res, cfg=CFG):
     if res["stage"][0] != 2: return "제외", f"{res['stage'][0]}단계"
     st = v.get("status") or ""
     if st.startswith("돌파(추격"): return "제외", f"추격 금지(피벗 {res.get('plan', {}).get('dist', 0):+.1f}%)"
+    if "B 아님" in st: return "관심(조건부)", st.replace("피벗 돌파 · ", "피벗 돌파했으나 ")
+    if st.startswith(("장중 돌파 실패", "돌파 후 피벗 아래")): return "관심(조건부)", st
     if st.startswith("무효"): return "제외", st
     if res["weekly"]: return "관심(조건부)", "주봉 모드 → VCP 확인 불가"
     if not v.get("must"): return "관심(조건부)", st
@@ -358,8 +461,10 @@ def verdict(res, cfg=CFG):
     if fails: return "관심(조건부)", "VCP 필수 ✕: " + ", ".join(fails)
     if v.get("minus_n", 0) >= cfg["minus_limit"]: return "관심(조건부)", f"VCP 감점 {v['minus_n']}개"
     if na: return "관심(조건부)", "확인 불가: " + ", ".join(x[1] for x in na) + " → 확인 전까지 최대 관심"
-    if st == "돌파(매수 범위)":
-        return "통과(돌파)", "VCP 필수 충족 + 매수 범위 내(돌파일 거래량은 출력 확인)"
+    if st.startswith("돌파(매수 범위)"):
+        td = res.get("today")
+        if td and not td.get("b"): return "관심(조건부)", "매수 범위지만 첫 돌파일이 B 아님: " + td.get("first_result", "")
+        return "통과(돌파)", "VCP 필수 충족 + 매수 범위 내" + (f" + 돌파일 {td['first_date'][5:]} 거래량 {td['first_volx']:.1f}배" if td else "(돌파일 거래량은 출력 확인)")
     return "관심(조건부)", f"VCP 충족, {st} → 피벗 돌파 + 거래량 {cfg['bo_vol_x']}배 대기"
 
 
@@ -370,6 +475,12 @@ def summary(res, cfg=CFG):
     S = {"ok": "○", "mid": "△", "ng": "✕", "na": "–"}
     L = [f"[기준일] {res['date']} 종가 {_f(res['close'])}" + (" (주봉 모드)" if res["weekly"] else "")]
     L.append(f"[판정] {res['verdict'][0]} — {res['verdict'][1]}")
+    if res.get("action"): L.append(f"[행동] {res['action'][0]} — {res['action'][1]}")
+    td = res.get("today")
+    if td:
+        L.append(f"[오늘 판정] 기준 베이스 = {res['vcp']['base_asof']} 종가까지 · {td['date']} 종가 {_f(td['close'])} vs 피벗 {_f(td['pivot'])} ({td['dist']:+.1f}%)"
+                 f" · 거래량 {td['vol']:,.0f} = 50일 평균 {td['volx']:.1f}배(기준 {CFG['bo_vol_x']}배, ≥{td['need_vol']:,.0f})"
+                 + (f" · 첫 돌파 {td['first_date']}: {td['first_result']}" if td['first_date'] != td['date'] else ""))
     st = res["stage"]
     L.append(f"[단계] {st[0]}단계 — {st[1]}" + (f" · 2단계 베이스 {res['base_no']}번째(근사, 2단계 시작 {res['stage2_from']})" if res.get("base_no") else ""))
     L.append(f"[트렌드 템플릿] {sum(1 for x in res['tt'] if x[4]=='ok')}/8 ○")
